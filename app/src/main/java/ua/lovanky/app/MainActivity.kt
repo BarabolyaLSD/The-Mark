@@ -14,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -191,7 +193,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }) { padding ->
-                    Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 14.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Image(painter = painterResource(R.drawable.the_mark_icon), contentDescription = "TAGRUN",
                                 modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
@@ -203,7 +205,7 @@ class MainActivity : ComponentActivity() {
                             Surface(shape = CircleShape, color = panel) { Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Text(avatar, fontSize = 28.sp) } }
                         }
                         Spacer(Modifier.height(16.dp))
-                        AnimatedContent(targetState = screen, transitionSpec = {
+                        AnimatedContent(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), targetState = screen, transitionSpec = {
                             (fadeIn() + slideInHorizontally { it / 5 }).togetherWith(fadeOut() + slideOutHorizontally { -it / 5 })
                         }, label = "game-screens") { page ->
                             when (page) {
@@ -211,7 +213,7 @@ class MainActivity : ComponentActivity() {
                                     Hero(tr("ПОЛЮВАННЯ ПОЧИНАЄТЬСЯ", language), tr("Створи сесію або приєднайся до друзів поблизу.", language), amber)
                                     Text(tr("ТВІЙ ПРОФІЛЬ", language), color = mint, fontWeight = FontWeight.Bold)
                                     OutlinedTextField(nickname, { nickname = it.take(20) }, label = { Text(tr("Ім’я гравця", language)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                    Button(enabled = nickname.isNotBlank() && hasBlePermissions, onClick = {
+                                    Button(enabled = activeCode.isBlank() && nickname.isNotBlank() && hasBlePermissions, onClick = {
                                         if (!ensureBluetoothEnabled()) { status = tr("Увімкни Bluetooth і повтори спробу.", language); return@Button }
                                         GameRepository.saveProfile(this@MainActivity, nickname, avatar)
                                         activeCode = GameRepository.createGame(this@MainActivity, nickname)
@@ -226,7 +228,7 @@ class MainActivity : ComponentActivity() {
                                     OutlinedTextField(gameCode, { gameCode = it.uppercase(Locale.ROOT).filter(Char::isLetterOrDigit).take(6) },
                                         label = { Text(tr("Код із 6 символів", language)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(enabled = nickname.isNotBlank() && gameCode.length == 6 && hasBlePermissions, onClick = {
+                                        Button(enabled = activeCode.isBlank() && nickname.isNotBlank() && gameCode.length == 6 && hasBlePermissions, onClick = {
                                             if (!ensureBluetoothEnabled()) { status = tr("Увімкни Bluetooth і повтори спробу.", language); return@Button }
                                             GameRepository.saveProfile(this@MainActivity, nickname, avatar)
                                             activeCode = GameRepository.joinGame(this@MainActivity, gameCode, nickname)
