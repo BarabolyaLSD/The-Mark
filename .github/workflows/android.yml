@@ -24,6 +24,11 @@ jobs:
           gradle-version: "8.9"
       - name: Build debug APK
         run: gradle assembleDebug
+        env:
+          ORG_GRADLE_PROJECT_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          ORG_GRADLE_PROJECT_FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          ORG_GRADLE_PROJECT_FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          ORG_GRADLE_PROJECT_FIREBASE_SENDER_ID: ${{ secrets.FIREBASE_SENDER_ID }}
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
