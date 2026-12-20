@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val firebaseApiKey = project.findProperty("FIREBASE_API_KEY") as String? ?: ""
+val firebaseAppId = project.findProperty("FIREBASE_APP_ID") as String? ?: ""
+val firebaseProjectId = project.findProperty("FIREBASE_PROJECT_ID") as String? ?: ""
+val firebaseSenderId = project.findProperty("FIREBASE_SENDER_ID") as String? ?: ""
 android {
     namespace = "ua.lovanky.app"
     compileSdk = 35
@@ -12,10 +16,10 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "0.2.0"
-        buildConfigField("String", "FIREBASE_API_KEY", "\"${project.findProperty(\"FIREBASE_API_KEY\") ?: \"\"}\"")
-        buildConfigField("String", "FIREBASE_APP_ID", "\"${project.findProperty(\"FIREBASE_APP_ID\") ?: \"\"}\"")
-        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${project.findProperty(\"FIREBASE_PROJECT_ID\") ?: \"\"}\"")
-        buildConfigField("String", "FIREBASE_SENDER_ID", "\"${project.findProperty(\"FIREBASE_SENDER_ID\") ?: \"\"}\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"$firebaseAppId\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"$firebaseSenderId\"")
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
