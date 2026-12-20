@@ -28,8 +28,14 @@ object GameRepository {
     fun currentName(context: Context) = prefs(context).getString("player_name", "") ?: ""
     fun isTagHolder(context: Context): Boolean = prefs(context).getString("tag_owner", "") == playerId(context)
     fun tagOwnerId(context: Context): String = prefs(context).getString("tag_owner", "") ?: ""
+    fun isRecentPreviousHolder(context: Context, candidateId: String): Boolean {
+        val p = prefs(context)
+        val previous = p.getString("previous_tag_owner", "") ?: ""
+        val transferredAt = p.getLong("last_transfer_at", 0L)
+        return candidateId.isNotBlank() && candidateId == previous && System.currentTimeMillis() - transferredAt < 15_000L
+    }
     fun setTagOwner(context: Context, ownerId: String, previousOwnerId: String = "") {
-        prefs(context).edit().putString("tag_owner", ownerId).putString("previous_tag_owner", previousOwnerId).apply()
+        prefs(context).edit().putString("tag_owner", ownerId).putString("previous_tag_owner", previousOwnerId).putLong("last_transfer_at", System.currentTimeMillis()).apply()
         context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
     }
     fun transferTag(context: Context, fromId: String, toId: String): Boolean {
@@ -37,7 +43,7 @@ object GameRepository {
         if (fromId.isBlank() || toId.isBlank() || fromId == toId) return false
         synchronized(this) {
             if ((p.getString("tag_owner", "") ?: "") != fromId) return false
-            p.edit().putString("tag_owner", toId).putString("previous_tag_owner", fromId).apply()
+            p.edit().putString("tag_owner", toId).putString("previous_tag_owner", fromId).putLong("last_transfer_at", System.currentTimeMillis()).apply()
         }
         context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
         return true
