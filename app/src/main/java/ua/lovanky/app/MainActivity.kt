@@ -39,16 +39,26 @@ import java.util.Locale
 
 private enum class GameScreen { HOME, SESSION, PLAYERS, PROFILE, SETTINGS }
 
+private fun tr(key: String, language: String): String {
+    val translations = mapOf(
+        "ОТРИМАНІ МІТКИ" to listOf("TAGS RECEIVED", "OTRZYMANE ZNACZNIKI"),
+        "МОВА" to listOf("LANGUAGE", "JĘZYK")
+    )
+    val values = translations[key] ?: return key
+    return when (language) { "en" -> values[0]; "pl" -> values[1]; else -> key }
+}
+
 class MainActivity : ComponentActivity() {
     private var tagHolder by mutableStateOf(false)
     private var playerCount by mutableIntStateOf(1)
     private var peerNames by mutableStateOf(emptyList<String>())
+    private var receivedTags by mutableIntStateOf(0)
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == "ua.lovanky.app.PEERS_CHANGED") {
                 playerCount = intent.getIntExtra("count", 1).coerceAtLeast(1)
                 peerNames = intent.getStringArrayListExtra("names")?.toList() ?: emptyList()
-            } else tagHolder = GameRepository.isTagHolder(this@MainActivity)
+            } else { tagHolder = GameRepository.isTagHolder(this@MainActivity); receivedTags = GameRepository.receivedTagCount(this@MainActivity) }
         }
     }
     private var registered = false
@@ -68,12 +78,13 @@ class MainActivity : ComponentActivity() {
             val mint = Color(0xFF9BE3B0)
             val amber = Color(0xFFFFB45C)
             MaterialTheme(colorScheme = darkColorScheme(primary = mint, secondary = amber, background = forest, surface = panel, onSurface = Color.White, onBackground = Color.White)) {
+                var language by remember { mutableStateOf(GameRepository.language(this)) }
                 var nickname by remember { mutableStateOf(GameRepository.currentName(this)) }
                 var avatar by remember { mutableStateOf(GameRepository.currentAvatar(this)) }
                 var gameCode by remember { mutableStateOf(GameRepository.currentCode(this)) }
                 var activeCode by remember { mutableStateOf(GameRepository.currentCode(this@MainActivity)) }
                 var showQr by remember { mutableStateOf(false) }
-                var status by remember { mutableStateOf("Офлайн-гра поруч із друзями. Інтернет не потрібен.") }
+                var status by remember { mutableStateOf(tr("Офлайн-гра поруч із друзями. Інтернет не потрібен.", language)) }
                 var screen by remember { mutableStateOf(if (activeCode.isBlank()) GameScreen.HOME else GameScreen.SESSION) }
                 var cooldown by remember { mutableLongStateOf(GameRepository.cooldownRemainingMs(this@MainActivity)) }
                 LaunchedEffect(activeCode) {
@@ -81,12 +92,12 @@ class MainActivity : ComponentActivity() {
                 }
                 Scaffold(containerColor = forest, bottomBar = {
                     NavigationBar(containerColor = Color(0xFF0B1C17)) {
-                        listOf(Triple(GameScreen.HOME, "Старт", "⌂"), Triple(GameScreen.SESSION, "Сесія", "●"),
-                            Triple(GameScreen.PLAYERS, "Гравці", "♟"), Triple(GameScreen.PROFILE, "Аватар", "☺"),
-                            Triple(GameScreen.SETTINGS, "Опції", "⚙")).forEach { (target, label, glyph) ->
+                        listOf(Triple(GameScreen.HOME, tr("Старт", language), "⌂"), Triple(GameScreen.SESSION, tr("Сесія", language), "●"),
+                            Triple(GameScreen.PLAYERS, tr("Гравці", language), "♟"), Triple(GameScreen.PROFILE, tr("Аватар", language), "☺"),
+                            Triple(GameScreen.SETTINGS, tr("Опції", language), "⚙")).forEach { (target, label, glyph) ->
                             NavigationBarItem(selected = screen == target, onClick = {
                                 if ((target == GameScreen.SESSION || target == GameScreen.PLAYERS) && activeCode.isBlank()) {
-                                    status = "Спочатку створи або приєднайся до сесії."; screen = GameScreen.HOME
+                                    status = tr("Спочатку створи або приєднайся до сесії.", language); screen = GameScreen.HOME
                                 } else screen = target
                             }, icon = { Text(glyph, fontSize = 20.sp) }, label = { Text(label, fontSize = 10.sp) })
                         }
@@ -98,8 +109,8 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("THE MARK", fontSize = 28.sp, fontWeight = FontWeight.Black, color = mint, letterSpacing = 3.sp)
-                                Text("ГРА ПОЧИНАЄТЬСЯ ПОРУЧ", fontSize = 10.sp, color = amber, letterSpacing = 2.sp)
+                                Text("TAGRUN", fontSize = 28.sp, fontWeight = FontWeight.Black, color = mint, letterSpacing = 3.sp)
+                                Text(tr("ГРА ПОЧИНАЄТЬСЯ ПОРУЧ", language), fontSize = 10.sp, color = amber, letterSpacing = 2.sp)
                             }
                             Surface(shape = CircleShape, color = panel) { Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Text(avatar, fontSize = 28.sp) } }
                         }
@@ -109,83 +120,84 @@ class MainActivity : ComponentActivity() {
                         }, label = "game-screens") { page ->
                             when (page) {
                                 GameScreen.HOME -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                                    Hero("ПОЛЮВАННЯ ПОЧИНАЄТЬСЯ", "Створи сесію або приєднайся до друзів поблизу.", amber)
-                                    Text("ТВІЙ ПРОФІЛЬ", color = mint, fontWeight = FontWeight.Bold)
-                                    OutlinedTextField(nickname, { nickname = it.take(20) }, label = { Text("Ім’я гравця") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    Hero(tr("ПОЛЮВАННЯ ПОЧИНАЄТЬСЯ", language), tr("Створи сесію або приєднайся до друзів поблизу.", language), amber)
+                                    Text(tr("ТВІЙ ПРОФІЛЬ", language), color = mint, fontWeight = FontWeight.Bold)
+                                    OutlinedTextField(nickname, { nickname = it.take(20) }, label = { Text(tr("Ім’я гравця", language)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                     Button(enabled = nickname.isNotBlank() && hasBlePermissions, onClick = {
-                                        if (!ensureBluetoothEnabled()) { status = "Увімкни Bluetooth і повтори спробу."; return@Button }
+                                        if (!ensureBluetoothEnabled()) { status = tr("Увімкни Bluetooth і повтори спробу.", language); return@Button }
                                         GameRepository.saveProfile(this@MainActivity, nickname, avatar)
                                         activeCode = GameRepository.createGame(this@MainActivity, nickname)
                                         gameCode = activeCode; tagHolder = true; playerCount = 1; peerNames = emptyList()
-                                        startBle(activeCode, nickname, true); status = "Сесію створено. Запроси друзів за кодом або QR."
+                                        startBle(activeCode, nickname, true); status = tr("Сесію створено. Запроси друзів за кодом або QR.", language)
                                         screen = GameScreen.SESSION
                                     }, modifier = Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = amber, contentColor = Color(0xFF2C1700))) {
-                                        Text("＋  СТВОРИТИ СЕСІЮ", fontWeight = FontWeight.ExtraBold)
+                                        Text(tr("＋  СТВОРИТИ СЕСІЮ", language), fontWeight = FontWeight.ExtraBold)
                                     }
                                     Divider(color = Color(0xFF3B5B4E))
-                                    Text("ПРИЄДНАТИСЯ ДО СЕСІЇ", color = mint, fontWeight = FontWeight.Bold)
+                                    Text(tr("ПРИЄДНАТИСЯ ДО СЕСІЇ", language), color = mint, fontWeight = FontWeight.Bold)
                                     OutlinedTextField(gameCode, { gameCode = it.uppercase(Locale.ROOT).filter(Char::isLetterOrDigit).take(6) },
-                                        label = { Text("Код із 6 символів") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        label = { Text(tr("Код із 6 символів", language)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(enabled = nickname.isNotBlank() && gameCode.length == 6 && hasBlePermissions, onClick = {
-                                            if (!ensureBluetoothEnabled()) { status = "Увімкни Bluetooth і повтори спробу."; return@Button }
+                                            if (!ensureBluetoothEnabled()) { status = tr("Увімкни Bluetooth і повтори спробу.", language); return@Button }
                                             GameRepository.saveProfile(this@MainActivity, nickname, avatar)
                                             activeCode = GameRepository.joinGame(this@MainActivity, gameCode, nickname)
                                             tagHolder = false; playerCount = 1; peerNames = emptyList()
-                                            startBle(activeCode, nickname, false); status = "Шукаємо гравців цієї сесії через Bluetooth."
+                                            startBle(activeCode, nickname, false); status = tr("Шукаємо гравців цієї сесії через Bluetooth.", language)
                                             screen = GameScreen.SESSION
-                                        }, modifier = Modifier.weight(1f).height(50.dp)) { Text("ПРИЄДНАТИСЯ") }
+                                        }, modifier = Modifier.weight(1f).height(50.dp)) { Text(tr("ПРИЄДНАТИСЯ", language)) }
                                         OutlinedButton(onClick = {
                                             GmsBarcodeScanning.getClient(this@MainActivity).startScan()
                                                 .addOnSuccessListener { barcode ->
-                                                    val parsed = barcode.rawValue.orEmpty().removePrefix("LOVANKY:").trim().uppercase(Locale.ROOT)
-                                                    if (parsed.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { gameCode = parsed; status = "QR зчитано. Натисни «Приєднатися»." }
-                                                    else status = "Некоректний QR-код ЛОВАНОК."
-                                                }.addOnFailureListener { status = it.localizedMessage ?: "Помилка сканування QR" }
-                                        }, modifier = Modifier.weight(1f).height(50.dp)) { Text("СКАНУВАТИ QR") }
+                                                    val parsed = barcode.rawValue.orEmpty().removePrefix("TAGRUN:").trim().uppercase(Locale.ROOT)
+                                                    if (parsed.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { gameCode = parsed; status = tr("QR зчитано. Натисни «Приєднатися».", language) }
+                                                    else status = tr("Некоректний QR-код ЛОВАНОК.", language)
+                                                }.addOnFailureListener { status = it.localizedMessage ?: tr("Помилка сканування QR", language) }
+                                        }, modifier = Modifier.weight(1f).height(50.dp)) { Text(tr("СКАНУВАТИ QR", language)) }
                                     }
-                                    if (!hasBlePermissions) Text("Потрібні дозволи Bluetooth і сповіщень.", color = amber)
+                                    if (!hasBlePermissions) Text(tr("Потрібні дозволи Bluetooth і сповіщень.", language), color = amber)
                                     Text(status, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                                 }
                                 GameScreen.SESSION -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                                    Hero("СЕСІЯ АКТИВНА", status, mint)
-                                    Text("КОД СЕСІЇ", color = amber, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                                    Hero(tr("СЕСІЯ АКТИВНА", language), status, mint)
+                                    Text(tr("КОД СЕСІЇ", language), color = amber, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                                     Text(activeCode, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 7.sp)
-                                    OutlinedButton(onClick = { showQr = !showQr }) { Text(if (showQr) "СХОВАТИ QR" else "ПОКАЗАТИ QR ДЛЯ ПРИЄДНАННЯ") }
-                                    if (showQr) Image(makeQr("LOVANKY:$activeCode").asImageBitmap(), "QR-код сесії", Modifier.size(185.dp).clip(RoundedCornerShape(16.dp)))
+                                    OutlinedButton(onClick = { showQr = !showQr }) { Text(if (showQr) tr("СХОВАТИ QR", language) else tr("ПОКАЗАТИ QR ДЛЯ ПРИЄДНАННЯ", language)) }
+                                    if (showQr) Image(makeQr("TAGRUN:$activeCode").asImageBitmap(), tr("QR-код сесії", language), Modifier.size(185.dp).clip(RoundedCornerShape(16.dp)))
                                     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                                         colors = CardDefaults.cardColors(containerColor = if (tagHolder) Color(0xFF5A2026) else Color(0xFF174A36))) {
                                         Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(if (tagHolder) "●  ТИ ЛОВЕЦЬ" else "●  ТИ НЕ ЛОВЕЦЬ", fontSize = 25.sp, fontWeight = FontWeight.Black,
+                                            Text(if (tagHolder) tr("●  ТИ ЛОВЕЦЬ", language) else tr("●  ТИ НЕ ЛОВЕЦЬ", language), fontSize = 25.sp, fontWeight = FontWeight.Black,
                                                 color = if (tagHolder) Color(0xFFFF8A8A) else mint)
-                                            Text(if (tagHolder) "Знайди наступного гравця та передай мітку." else "Ти в безпеці. Але будь напоготові.",
+                                            Text(if (tagHolder) tr("Знайди наступного гравця та передай мітку.", language) else tr("Ти в безпеці. Але будь напоготові.", language),
                                                 color = Color.White, textAlign = TextAlign.Center)
                                         }
                                     }
-                                    if (cooldown > 0) Text("ЗАХИСТ ВІД ПОВЕРНЕННЯ: " + timeText(cooldown), color = amber, fontWeight = FontWeight.Bold)
+                                    if (cooldown > 0) Text(tr("ЗАХИСТ ВІД ПОВЕРНЕННЯ: ", language) + timeText(cooldown), color = amber, fontWeight = FontWeight.Bold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Stat("ГРАВЦІ", playerCount.toString(), Modifier.weight(1f))
-                                        Stat("ЗВ’ЯЗОК", "Bluetooth", Modifier.weight(1f))
+                                        Stat(tr("ГРАВЦІ", language), playerCount.toString(), Modifier.weight(1f))
+                                        Stat(tr("ЗВ’ЯЗОК", language), "Bluetooth", Modifier.weight(1f))
+                                        Stat(tr("ОТРИМАНІ МІТКИ", language), receivedTags.toString(), Modifier.weight(1f))
                                     }
-                                    Button(onClick = { screen = GameScreen.PLAYERS }, modifier = Modifier.fillMaxWidth()) { Text("ПЕРЕГЛЯНУТИ ГРАВЦІВ") }
+                                    Button(onClick = { screen = GameScreen.PLAYERS }, modifier = Modifier.fillMaxWidth()) { Text(tr("ПЕРЕГЛЯНУТИ ГРАВЦІВ", language)) }
                                 }
                                 GameScreen.PLAYERS -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Hero("УЧАСНИКИ СЕСІЇ", "Кількість телефонів, виявлених через Bluetooth.", amber)
+                                    Hero(tr("УЧАСНИКИ СЕСІЇ", language), tr("Кількість телефонів, виявлених через Bluetooth.", language), amber)
                                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = panel)) {
                                         Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                             Text(playerCount.toString(), fontSize = 54.sp, fontWeight = FontWeight.Black, color = mint)
-                                            Text("ГРАВЦІ У СЕСІЇ", color = Color.LightGray, fontWeight = FontWeight.Bold)
+                                            Text(tr("ГРАВЦІ У СЕСІЇ", language), color = Color.LightGray, fontWeight = FontWeight.Bold)
                                         }
                                     }
-                                    Player(avatar, if (nickname.isBlank()) "Ти" else nickname, "ЦЕ ТИ")
-                                    peerNames.forEach { Player("🎮", it, "ПОРУЧ") }
-                                    if (peerNames.isEmpty()) Text("Очікуємо на інших гравців. Переконайся, що в них відкрита ця сама сесія.", color = Color.LightGray)
-                                    OutlinedButton(onClick = { screen = GameScreen.SESSION }, modifier = Modifier.fillMaxWidth()) { Text("НАЗАД ДО СЕСІЇ") }
+                                    Player(avatar, if (nickname.isBlank()) tr("Ти", language) else nickname, tr("ЦЕ ТИ", language))
+                                    peerNames.forEach { Player("🎮", it, tr("ПОРУЧ", language)) }
+                                    if (peerNames.isEmpty()) Text(tr("Очікуємо на інших гравців. Переконайся, що в них відкрита ця сама сесія.", language), color = Color.LightGray)
+                                    OutlinedButton(onClick = { screen = GameScreen.SESSION }, modifier = Modifier.fillMaxWidth()) { Text(tr("НАЗАД ДО СЕСІЇ", language)) }
                                 }
                                 GameScreen.PROFILE -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                                    Hero("ТВІЙ ПЕРСОНАЖ", "Обери аватар і введи ім’я, яке побачать інші.", mint)
-                                    OutlinedTextField(nickname, { nickname = it.take(20) }, label = { Text("Ім’я гравця") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                    Text("ОБЕРИ АВАТАР", color = amber, fontWeight = FontWeight.Bold)
+                                    Hero(tr("ТВІЙ ПЕРСОНАЖ", language), tr("Обери аватар і введи ім’я, яке побачать інші.", language), mint)
+                                    OutlinedTextField(nickname, { nickname = it.take(20) }, label = { Text(tr("Ім’я гравця", language)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    Text(tr("ОБЕРИ АВАТАР", language), color = amber, fontWeight = FontWeight.Bold)
                                     listOf("🐺", "🦊", "🐻", "🐱", "🐸", "🦝", "🐯", "🐼", "🦁", "🐵", "🤖", "👾").chunked(4).forEach { group ->
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                             group.forEach { choice ->
@@ -199,27 +211,34 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Button(onClick = {
                                         GameRepository.saveProfile(this@MainActivity, nickname, avatar)
-                                        status = "Профіль збережено."
+                                        status = tr("Профіль збережено.", language)
                                         screen = if (activeCode.isBlank()) GameScreen.HOME else GameScreen.SESSION
-                                    }, modifier = Modifier.fillMaxWidth()) { Text("ЗБЕРЕГТИ ПРОФІЛЬ") }
-                                    Text("Вибір зберігається на телефоні й доступний офлайн.", color = Color.LightGray)
+                                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("ЗБЕРЕГТИ ПРОФІЛЬ", language)) }
+                                    Text(tr("Вибір зберігається на телефоні й доступний офлайн.", language), color = Color.LightGray)
                                 }
                                 GameScreen.SETTINGS -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Hero("НАЛАШТУВАННЯ", "Параметри поточної гри.", amber)
-                                    Setting("Режим", "Повністю офлайн")
-                                    Setting("Передача мітки", "Автоматично через Bluetooth")
-                                    Setting("Захист від повернення", "5 хвилин")
-                                    Setting("Сповіщення", "З вібровідгуком")
+                                    Hero(tr("НАЛАШТУВАННЯ", language), tr("Параметри поточної гри.", language), amber)
+                                    Text(tr("МОВА", language), color = Color(0xFF9BE3B0), fontWeight = FontWeight.Bold)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        listOf("uk" to "Українська", "en" to "English", "pl" to "Polski").forEach { (code, label) ->
+                                            if (language == code) Button(onClick = { language = code; GameRepository.saveLanguage(this@MainActivity, code) }, modifier = Modifier.weight(1f)) { Text(label) }
+                                            else OutlinedButton(onClick = { language = code; GameRepository.saveLanguage(this@MainActivity, code) }, modifier = Modifier.weight(1f)) { Text(label) }
+                                        }
+                                    }
+                                    Setting(tr("Режим", language), tr("Повністю офлайн", language))
+                                    Setting(tr("Передача мітки", language), tr("Автоматично через Bluetooth", language))
+                                    Setting(tr("Захист від повернення", language), tr("5 хвилин", language))
+                                    Setting(tr("Сповіщення", language), tr("З вібровідгуком", language))
                                     if (activeCode.isNotBlank()) OutlinedButton(onClick = {
                                         stopService(Intent(this@MainActivity, BleGameService::class.java))
                                         GameRepository.clear(this@MainActivity)
                                         activeCode = ""; gameCode = ""; showQr = false; tagHolder = false
-                                        playerCount = 1; peerNames = emptyList(); status = "Ти завершив сесію."
+                                        playerCount = 1; peerNames = emptyList(); status = tr("Ти завершив сесію.", language)
                                         screen = GameScreen.HOME
                                     }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A8A))) {
-                                        Text("ЗАВЕРШИТИ СЕСІЮ")
+                                        Text(tr("ЗАВЕРШИТИ СЕСІЮ", language))
                                     }
-                                    Text("Bluetooth працює у фоні, поки активна сесія.", color = Color.LightGray)
+                                    Text(tr("Bluetooth працює у фоні, поки активна сесія.", language), color = Color.LightGray)
                                 }
                             }
                         }
