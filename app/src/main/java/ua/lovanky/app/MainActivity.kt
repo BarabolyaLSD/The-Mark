@@ -149,6 +149,24 @@ class MainActivity : ComponentActivity() {
                 var activeCode by remember { mutableStateOf(GameRepository.currentCode(this@MainActivity)) }
                 var showQr by remember { mutableStateOf(false) }
                 var status by remember { mutableStateOf(tr("Офлайн-гра поруч із друзями. Інтернет не потрібен.", language)) }
+                LaunchedEffect(language) {
+                    val statusKeys = listOf(
+                        "Офлайн-гра поруч із друзями. Інтернет не потрібен.",
+                        "Спочатку створи або приєднайся до сесії.",
+                        "Увімкни Bluetooth і повтори спробу.",
+                        "Сесію створено. Запроси друзів за кодом або QR.",
+                        "Шукаємо гравців цієї сесії через Bluetooth.",
+                        "QR зчитано. Натисни «Приєднатися».",
+                        "Некоректний QR-код ЛОВАНОК.",
+                        "Помилка сканування QR",
+                        "Профіль збережено.",
+                        "Ти завершив сесію."
+                    )
+                    val matchingKey = statusKeys.firstOrNull { key ->
+                        status in listOf(key, tr(key, "en"), tr(key, "pl"))
+                    }
+                    if (matchingKey != null) status = tr(matchingKey, language)
+                }
                 var screen by remember { mutableStateOf(if (activeCode.isBlank()) GameScreen.HOME else GameScreen.SESSION) }
                 var cooldown by remember { mutableLongStateOf(GameRepository.cooldownRemainingMs(this@MainActivity)) }
                 LaunchedEffect(activeCode) {
@@ -169,7 +187,7 @@ class MainActivity : ComponentActivity() {
                 }) { padding ->
                     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Image(painter = painterResource(R.drawable.the_mark_icon), contentDescription = "The Mark",
+                            Image(painter = painterResource(R.drawable.the_mark_icon), contentDescription = "TAGRUN",
                                 modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -216,7 +234,7 @@ class MainActivity : ComponentActivity() {
                                                     val parsed = barcode.rawValue.orEmpty().removePrefix("TAGRUN:").trim().uppercase(Locale.ROOT)
                                                     if (parsed.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { gameCode = parsed; status = tr("QR зчитано. Натисни «Приєднатися».", language) }
                                                     else status = tr("Некоректний QR-код ЛОВАНОК.", language)
-                                                }.addOnFailureListener { status = it.localizedMessage ?: tr("Помилка сканування QR", language) }
+                                                }.addOnFailureListener { status = tr("Помилка сканування QR", language) }
                                         }, modifier = Modifier.weight(1f).height(50.dp)) { Text(tr("СКАНУВАТИ QR", language)) }
                                     }
                                     if (!hasBlePermissions) Text(tr("Потрібні дозволи Bluetooth і сповіщень.", language), color = amber)
