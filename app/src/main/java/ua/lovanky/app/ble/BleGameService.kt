@@ -95,6 +95,7 @@ class BleGameService : Service() {
 
         override fun onDescriptorWriteRequest(device: BluetoothDevice, requestId: Int, descriptor: BluetoothGattDescriptor,
             preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray) {
+            descriptor.value = value
             if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, value)
         }
 
@@ -227,7 +228,7 @@ class BleGameService : Service() {
             val peer = peers[address] ?: return@postDelayed
             if (System.currentTimeMillis() - last > 1800) return@postDelayed
             if (!GameRepository.isTagHolder(this)) return@postDelayed
-            if (peer.id == playerId || peer.id == GameRepository.tagOwnerId(this)) return@postDelayed
+            if (peer.id == playerId || peer.id == GameRepository.tagOwnerId(this) || GameRepository.isRecentPreviousHolder(this, peer.id)) return@postDelayed
             val gatt = clients[address] ?: return@postDelayed
             val offer = Offer(playerId, playerName, peer.id, peer.name)
             pendingOffers[address] = offer
