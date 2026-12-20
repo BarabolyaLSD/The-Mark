@@ -7,17 +7,16 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import android.os.ParcelUuid
 import androidx.core.app.NotificationCompat
 import java.nio.ByteBuffer
-import java.util.UUID
 
+/** Offline BLE beacon. Manufacturer data keeps the advertisement below 31 bytes. */
 class BleGameService : Service() {
     companion object {
         const val EXTRA_CODE = "session_code"
         const val EXTRA_NAME = "player_name"
         const val EXTRA_HOST = "is_host"
-        private val SERVICE_UUID = UUID.fromString("7f2a9d10-6d3b-4c8a-9b21-4c4f4f56414e")
+        private const val COMPANY_ID = 0xFFFF
     }
     private var scanner: BluetoothLeScanner? = null
     private var advertiser: BluetoothLeAdvertiser? = null
@@ -25,50 +24,101 @@ class BleGameService : Service() {
     private var advertiseCallback: AdvertiseCallback? = null
     private var sessionCode = ""
     private var host = false
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
         startForeground(41, notification("Підготовка Bluetooth…"))
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-        scanner = adapter?.bluetoothLeScanner; advertiser = adapter?.bluetoothLeAdvertiser
+        scanner = adapter?.bluetoothLeScanner
+        advertiser = adapter?.bluetoothLeAdvertiser
     }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        stopBle()
         sessionCode = intent?.getStringExtra(EXTRA_CODE).orEmpty()
         host = intent?.getBooleanExtra(EXTRA_HOST, false) ?: false
         startBle()
-        return START_STICKY
+        return START_NOT_STICKY
     }
+
     private fun startBle() {
-        if (sessionCode.length != 6) { stopSelf(); return }
-        val token = sessionCode.hashCode()
-        val uuid = ParcelUuid(SERVICE_UUID)
-        val filter = ScanFilter.Builder().setServiceUuid(uuid).setServiceData(uuid, ByteBuffer.allocate(4).putInt(token).array()).build()
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        if (!sessionCode.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) {
+            updateNotification("Невірний код сесії")
+            stopSelf()
+            return
+        }
+        val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        if (adapter == null || !adapter.isEnabled) {
+            updateNotification("Увімкни Bluetooth і натисни кнопку пошуку ще раз")
+            return
+        }
+        val bleScanner = scanner
+        val bleAdvertiser = advertiser
+        if (bleScanner == null || bleAdvertiser == null) {
+            updateNotification("Телефон не підтримує BLE-сканування або BLE-рекламу")
+            return
+        }
+        val token = ByteBuffer.allocate(4).putInt(sessionCode.hashCode()).array()
+        val filter = ScanFilter.Builder().setManufacturerData(COMPANY_ID, token).build()
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setReportDelay(0L).build()
         scanCallback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val bytes = result.scanRecord?.getServiceData(uuid) ?: return
-                if (bytes.size == 4 && ByteBuffer.wrap(bytes).int == token) updateNotification("Телефон цієї гри поблизу • BLE ${result.rssi} dBm")
+                val data = result.scanRecord?.getManufacturerSpecificData(COMPANY_ID) ?: return
+                if (data.contentEquals(token)) updateNotification("Знайдено телефон цієї гри поруч • сигнал ${result.rssi} dBm")
             }
-            override fun onScanFailed(errorCode: Int) { updateNotification("Помилка BLE-сканування: $errorCode") }
+            override fun onScanFailed(errorCode: Int) {
+                updateNotification("Помилка BLE-сканування ($errorCode). Перевір дозволи й Bluetooth.")
+            }
         }
-        try { scanner?.startScan(listOf(filter), settings, scanCallback) } catch (_: SecurityException) { updateNotification("Немає дозволу на Bluetooth-сканування") }
-        val data = AdvertiseData.Builder().addServiceUuid(uuid).addServiceData(uuid, ByteBuffer.allocate(4).putInt(token).array()).setIncludeDeviceName(false).build()
+        try {
+            bleScanner.startScan(listOf(filter), settings, scanCallback)
+        } catch (_: SecurityException) {
+            updateNotification("Немає дозволу на Bluetooth-сканування")
+            return
+        } catch (e: Exception) {
+            updateNotification("Помилка запуску пошуку: ${e.localizedMessage ?: "BLE"}")
+            return
+        }
+
+        val data = AdvertiseData.Builder().addManufacturerData(COMPANY_ID, token).setIncludeDeviceName(false).build()
         advertiseCallback = object : AdvertiseCallback() {
-            override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) { updateNotification(if (host) "Організатор транслює сесію" else "Пошук учасників активний") }
-            override fun onStartFailure(errorCode: Int) { updateNotification("BLE-реклама недоступна: $errorCode") }
+            override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+                updateNotification(if (host) "Організатор транслює BLE-сесію" else "Шукаємо організатора поруч")
+            }
+            override fun onStartFailure(errorCode: Int) {
+                updateNotification("BLE-реклама не запустилась ($errorCode). Перевір сумісність телефона.")
+            }
         }
-        try { advertiser?.startAdvertising(AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY).setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH).setConnectable(false).build(), data, advertiseCallback) }
-        catch (_: SecurityException) { updateNotification("Немає дозволу на BLE-рекламу") }
+        try {
+            bleAdvertiser.startAdvertising(
+                AdvertiseSettings.Builder()
+                    .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                    .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+                    .setConnectable(false).build(),
+                data, advertiseCallback
+            )
+        } catch (_: SecurityException) {
+            updateNotification("Немає дозволу на Bluetooth-рекламу")
+        } catch (e: Exception) {
+            updateNotification("Помилка BLE-реклами: ${e.localizedMessage ?: "BLE"}")
+        }
+    }
+
+    private fun stopBle() {
+        try { scanCallback?.let { scanner?.stopScan(it) } } catch (_: Exception) { }
+        try { advertiseCallback?.let { advertiser?.stopAdvertising(it) } } catch (_: Exception) { }
+        scanCallback = null
+        advertiseCallback = null
     }
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("lovanky_ble", "ЛОВАНКИ — Bluetooth", NotificationManager.IMPORTANCE_LOW))
+        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel("lovanky_ble", "ЛОВАНКИ — Bluetooth", NotificationManager.IMPORTANCE_LOW))
     }
-    private fun notification(message: String) = NotificationCompat.Builder(this, "lovanky_ble").setContentTitle("ЛОВАНКИ").setContentText(message).setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
+    private fun notification(message: String) = NotificationCompat.Builder(this, "lovanky_ble")
+        .setContentTitle("ЛОВАНКИ").setContentText(message)
+        .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
     private fun updateNotification(message: String) { getSystemService(NotificationManager::class.java).notify(41, notification(message)) }
-    override fun onDestroy() {
-        try { scanCallback?.let { scanner?.stopScan(it) } } catch (_: SecurityException) { }
-        try { advertiseCallback?.let { advertiser?.stopAdvertising(it) } } catch (_: SecurityException) { }
-        super.onDestroy()
-    }
+    override fun onDestroy() { stopBle(); super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
 }
