@@ -14,7 +14,7 @@ object GameRepository {
         require(nickname.isNotBlank()) { "Вкажи ім’я гравця" }
         val code = buildString { repeat(6) { append(ALPHABET[SecureRandom().nextInt(ALPHABET.length)]) } }
         prefs(context).edit().putString("session_code", code).putString("player_name", nickname.trim())
-            .putString("tag_owner", playerId(context)).putString("previous_tag_owner", "")
+            .putString("tag_owner", playerId(context)).putString("previous_tag_owner", "").putInt("received_tag_count", 0)
             .remove("last_transfer_at").remove("previous_transfer_session_code").apply()
         return code
     }
@@ -22,12 +22,16 @@ object GameRepository {
         val normalized = code.trim().uppercase(Locale.ROOT)
         require(normalized.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { "Код має містити 6 символів" }
         require(nickname.isNotBlank()) { "Вкажи ім’я гравця" }
-        prefs(context).edit().putString("session_code", normalized).putString("player_name", nickname.trim()).putString("tag_owner", "").putString("previous_tag_owner", "")
+        prefs(context).edit().putString("session_code", normalized).putString("player_name", nickname.trim()).putString("tag_owner", "").putString("previous_tag_owner", "").putInt("received_tag_count", 0)
             .remove("last_transfer_at").remove("previous_transfer_session_code").apply()
         return normalized
     }
     fun currentCode(context: Context) = prefs(context).getString("session_code", "") ?: ""
     fun currentName(context: Context) = prefs(context).getString("player_name", "") ?: ""
+    fun language(context: Context): String = prefs(context).getString("language", "uk") ?: "uk"
+    fun saveLanguage(context: Context, language: String) { prefs(context).edit().putString("language", language).apply() }
+    fun receivedTagCount(context: Context): Int = prefs(context).getInt("received_tag_count", 0)
+    fun recordReceivedTag(context: Context) { prefs(context).edit().putInt("received_tag_count", receivedTagCount(context) + 1).apply() }
     fun currentAvatar(context: Context) = prefs(context).getString("player_avatar", "🐺") ?: "🐺"
     fun saveProfile(context: Context, nickname: String, avatar: String) {
         prefs(context).edit().putString("player_name", nickname.trim()).putString("player_avatar", avatar).apply()
@@ -76,6 +80,6 @@ object GameRepository {
         return true
     }
     fun clear(context: Context) { prefs(context).edit().remove("session_code").remove("tag_owner")
-        .remove("previous_tag_owner").remove("last_transfer_at").remove("previous_transfer_session_code").apply() }
+        .remove("previous_tag_owner").remove("last_transfer_at").remove("previous_transfer_session_code").remove("received_tag_count").apply() }
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
