@@ -196,6 +196,7 @@ class BleGameService : Service() {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 clients.remove(gatt.device.address)
                 peers.remove(gatt.device.address)
+                publishPeers()
                 writeQueues.remove(gatt.device.address)
                 writesInFlight.remove(gatt.device.address)
                 try { gatt.close() } catch (_: Exception) { }
@@ -265,6 +266,7 @@ class BleGameService : Service() {
                 val name = message.optString("name")
                 if (id.isBlank() || id == playerId) return
                 peers[address] = Peer(id, name)
+                publishPeers()
                 val owner = GameRepository.tagOwnerId(this)
                 if (owner.isNotBlank()) sendServer(device, JSONObject().put("type", "STATE").put("owner", owner))
                 scheduleOffer(address)
@@ -326,6 +328,14 @@ class BleGameService : Service() {
                 }
             }
         }
+    }
+
+
+    private fun publishPeers() {
+        val names = peers.values.map { it.name }.filter { it.isNotBlank() }.distinct()
+        sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
+            .putExtra("count", names.size + 1)
+            .putStringArrayListExtra("names", ArrayList(names)))
     }
 
     private fun broadcastState() {
