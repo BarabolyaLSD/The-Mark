@@ -45,7 +45,8 @@ object GameRepository {
         context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
     }
     fun setTagOwner(context: Context, ownerId: String, previousOwnerId: String = "") {
-        prefs(context).edit().putString("tag_owner", ownerId).putString("previous_tag_owner", previousOwnerId)
+        val p = prefs(context)
+        p.edit().putString("tag_owner", ownerId).putString("previous_tag_owner", previousOwnerId)
             .putString("previous_transfer_session_code", p.getString("session_code", "") ?: "")
             .putLong("last_transfer_at", System.currentTimeMillis()).apply()
         context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
