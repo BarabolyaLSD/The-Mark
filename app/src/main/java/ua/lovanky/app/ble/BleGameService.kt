@@ -260,6 +260,10 @@ class BleGameService : Service() {
                 sendServer(device, JSONObject().put("type", "ACCEPT").put("fromId", offer.fromId)
                     .put("toId", offer.toId).toString())
             }
+            "STATE" -> {
+                val owner = message.optString("owner")
+                if (owner.isNotBlank()) GameRepository.syncTagOwner(this, owner)
+            }
             "COMMIT" -> {
                 val fromId = message.optString("fromId")
                 val toId = message.optString("toId")
@@ -269,6 +273,7 @@ class BleGameService : Service() {
                 if (owner.isBlank() || owner == fromId) {
                     GameRepository.setTagOwner(this, toId, fromId)
                     postEvent("Тобі передали мітку", "${fromName} передав тобі мітку. Тепер ти ловець!")
+                    broadcastState()
                 }
             }
         }
@@ -280,8 +285,8 @@ class BleGameService : Service() {
         when (message.optString("type")) {
             "STATE" -> {
                 val owner = message.optString("owner")
-                if (owner.isNotBlank() && GameRepository.tagOwnerId(this).isBlank()) {
-                    GameRepository.setTagOwner(this, owner)
+                if (owner.isNotBlank() && GameRepository.tagOwnerId(this) != owner) {
+                    GameRepository.syncTagOwner(this, owner)
                 }
                 scheduleOffer(address)
             }
@@ -293,9 +298,16 @@ class BleGameService : Service() {
                     sendClient(gatt, JSONObject().put("type", "COMMIT").put("fromId", offer.fromId)
                         .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
                     updateNotification("Мітку передано гравцю ${offer.toName}")
+                    broadcastState()
                 }
             }
         }
+    }
+
+    private fun broadcastState() {
+        val owner = GameRepository.tagOwnerId(this)
+        val message = JSONObject().put("type", "STATE").put("owner", owner).toString()
+        clients.values.forEach { sendClient(it, message) }
     }
 
     private fun sendClient(gatt: BluetoothGatt, payload: String) {
