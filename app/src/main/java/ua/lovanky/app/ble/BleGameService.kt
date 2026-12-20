@@ -429,19 +429,29 @@ class BleGameService : Service() {
         offerScheduled.clear()
     }
 
+    private fun bleChannelId() = "tagrun_ble_${GameRepository.language(this)}"
+    private fun eventChannelId() = "tagrun_events_${GameRepository.language(this)}"
+
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel("lovanky_ble", "TAGRUN — Bluetooth", NotificationManager.IMPORTANCE_LOW))
-        val eventsChannel = NotificationChannel("lovanky_events_v2", "TAGRUN — Tag transfer", NotificationManager.IMPORTANCE_HIGH).apply {
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0L, 250L, 120L, 350L)
-            setSound(android.provider.Settings.System.DEFAULT_NOTIFICATION_URI, android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build())
+        val labels = listOf(
+            Triple("uk", "TAGRUN — Bluetooth", "TAGRUN — Передача мітки"),
+            Triple("en", "TAGRUN — Bluetooth", "TAGRUN — Tag transfer"),
+            Triple("pl", "TAGRUN — Bluetooth", "TAGRUN — Przekazanie znacznika")
+        )
+        labels.forEach { (language, bleName, eventName) ->
+            manager.createNotificationChannel(NotificationChannel("tagrun_ble_$language", bleName, NotificationManager.IMPORTANCE_LOW))
+            val eventsChannel = NotificationChannel("tagrun_events_$language", eventName, NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 250L, 120L, 350L)
+                setSound(android.provider.Settings.System.DEFAULT_NOTIFICATION_URI, android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build())
+            }
+            manager.createNotificationChannel(eventsChannel)
         }
-        manager.createNotificationChannel(eventsChannel)
     }
 
-    private fun notification(message: String) = NotificationCompat.Builder(this, "lovanky_ble")
+    private fun notification(message: String) = NotificationCompat.Builder(this, bleChannelId())
         .setContentTitle("TAGRUN").setContentText(message)
         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
 
@@ -450,7 +460,7 @@ class BleGameService : Service() {
     }
 
     private fun postEvent(title: String, message: String) {
-        val notification = NotificationCompat.Builder(this, "lovanky_events_v2")
+        val notification = NotificationCompat.Builder(this, eventChannelId())
             .setVibrate(longArrayOf(0L, 250L, 120L, 350L))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setSmallIcon(android.R.drawable.stat_notify_more)
