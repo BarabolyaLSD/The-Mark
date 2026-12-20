@@ -24,6 +24,8 @@ class BleGameService : Service() {
         const val EXTRA_CODE = "session_code"
         const val EXTRA_NAME = "player_name"
         const val EXTRA_HOST = "is_host"
+        const val ACTION_SELECT_TARGET = "ua.lovanky.app.SELECT_TAG_TARGET"
+        const val EXTRA_TARGET_ID = "target_player_id"
         private const val COMPANY_ID = 0xFFFF
         private val SERVICE_UUID: UUID = UUID.fromString("6d4f0001-7b6a-4f2c-9a31-4c4f56414e4b")
         private val MESSAGE_UUID: UUID = UUID.fromString("6d4f0002-7b6a-4f2c-9a31-4c4f56414e4b")
@@ -63,6 +65,10 @@ class BleGameService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SELECT_TARGET) {
+            requestTransferTo(intent.getStringExtra(EXTRA_TARGET_ID).orEmpty())
+            return START_STICKY
+        }
         stopBle()
         sessionCode = intent?.getStringExtra(EXTRA_CODE).orEmpty()
         playerName = intent?.getStringExtra(EXTRA_NAME).orEmpty()
@@ -151,7 +157,6 @@ class BleGameService : Service() {
                         updateNotification(localized("Не вдалося з'єднатися з телефоном", "Could not connect to the phone", "Nie udało się połączyć z telefonem"))
                     }
                 }
-                scheduleOffer(address)
             }
             override fun onScanFailed(errorCode: Int) {
                 updateNotification(localized("Помилка BLE-сканування ($errorCode)", "BLE scan error ($errorCode)", "Błąd skanowania BLE ($errorCode)"))
@@ -247,6 +252,38 @@ class BleGameService : Service() {
         }
     }
 
+    private fun requestTransferTo(targetId: String) {
+        if (!GameRepository.isTagHolder(this)) {
+            updateNotification(localized("Лише ловець може передати мітку", "Only the tag holder can pass the tag", "Tylko osoba z znacznikiem może go przekazać"))
+            return
+        }
+        if (targetId.isBlank() || targetId == playerId || GameRepository.isRecentPreviousHolder(this, targetId)) {
+            updateNotification(localized("Цьому гравцю зараз не можна передати мітку", "This player cannot receive the tag right now", "Temu graczowi nie można teraz przekazać znacznika"))
+            return
+        }
+        val entry = peers.entries.firstOrNull { it.value.id == targetId } ?: run {
+            updateNotification(localized("Гравця більше не видно через Bluetooth", "Player is no longer visible over Bluetooth", "Gracz nie jest już widoczny przez Bluetooth"))
+            return
+        }
+        val address = entry.key
+        if (System.currentTimeMillis() - (lastSeen[address] ?: 0L) > 7000L) {
+            updateNotification(localized("Гравця більше не видно через Bluetooth", "Player is no longer visible over Bluetooth", "Gracz nie jest już widoczny przez Bluetooth"))
+            publishPeers()
+            return
+        }
+        val gatt = clients[address] ?: run {
+            updateNotification(localized("З’єднання з гравцем ще не готове", "Connection to this player is not ready yet", "Połączenie z tym graczem nie jest jeszcze gotowe"))
+            return
+        }
+        if (pendingOffers.containsKey(address)) return
+        val peer = entry.value
+        val offer = Offer(playerId, playerName, peer.id, peer.name)
+        pendingOffers[address] = offer
+        sendClient(gatt, JSONObject().put("type", "OFFER").put("fromId", offer.fromId)
+            .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
+        updateNotification(localized("Очікуємо підтвердження передачі мітки", "Waiting for tag transfer confirmation", "Oczekiwanie na potwierdzenie przekazania znacznika"))
+    }
+
     private fun scheduleOffer(address: String) {
         if (!offerScheduled.add(address)) return
         handler.postDelayed({
@@ -276,7 +313,6 @@ class BleGameService : Service() {
                 publishPeers()
                 val owner = GameRepository.tagOwnerId(this)
                 if (owner.isNotBlank()) sendServer(device, JSONObject().put("type", "STATE").put("owner", owner))
-                scheduleOffer(address)
             }
             "OFFER" -> {
                 val offer = Offer(message.optString("fromId"), message.optString("fromName"),
@@ -328,7 +364,6 @@ class BleGameService : Service() {
                 if (owner.isNotBlank() && GameRepository.tagOwnerId(this) != owner) {
                     GameRepository.syncTagOwner(this, owner)
                 }
-                scheduleOffer(address)
             }
             "COMMITTED" -> {
                 val owner = message.optString("owner")
@@ -359,10 +394,16 @@ class BleGameService : Service() {
 
 
     private fun publishPeers() {
-        val names = peers.values.map { it.name }.filter { it.isNotBlank() }.distinct()
+        val activePeers = peers.entries.filter { (address, peer) ->
+            val seen = lastSeen[address] ?: 0L
+            peer.name.isNotBlank() && System.currentTimeMillis() - seen <= 7000L
+        }.distinctBy { it.value.id }
+        val names = activePeers.map { it.value.name }
+        val ids = activePeers.map { it.value.id }
         val count = names.size + 1
         sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
-            .putExtra("count", count).putStringArrayListExtra("names", ArrayList(names)))
+            .putExtra("count", count).putStringArrayListExtra("names", ArrayList(names))
+            .putStringArrayListExtra("ids", ArrayList(ids)))
         val update = JSONObject().put("type", "PEERS").put("count", count).put("names", JSONArray(names)).toString()
         clients.values.forEach { sendClient(it, update) }
     }
