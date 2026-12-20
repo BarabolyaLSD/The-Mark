@@ -185,12 +185,20 @@ class BleGameService : Service() {
     private val clientCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                try { gatt.discoverServices() } catch (_: Exception) { }
+                try {
+                    if (!gatt.requestMtu(247)) gatt.discoverServices()
+                } catch (_: Exception) {
+                    try { gatt.discoverServices() } catch (_: Exception) { }
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 clients.remove(gatt.device.address)
                 peers.remove(gatt.device.address)
                 try { gatt.close() } catch (_: Exception) { }
             }
+        }
+
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            try { gatt.discoverServices() } catch (_: Exception) { }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
