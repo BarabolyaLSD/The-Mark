@@ -20,11 +20,13 @@ object GameRepository {
         val normalized = code.trim().uppercase(Locale.ROOT)
         require(normalized.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { "Код має містити 6 символів" }
         require(nickname.isNotBlank()) { "Вкажи ім’я гравця" }
-        prefs(context).edit().putString("session_code", normalized).putString("player_name", nickname.trim()).apply()
+        prefs(context).edit().putString("session_code", normalized).putString("player_name", nickname.trim()).putString("tag_owner", "").putString("previous_tag_owner", "").apply()
         return normalized
     }
     fun currentCode(context: Context) = prefs(context).getString("session_code", "") ?: ""
     fun currentName(context: Context) = prefs(context).getString("player_name", "") ?: ""
+    fun isTagHolder(context: Context): Boolean = prefs(context).getString("tag_owner", "") == playerId(context)
+    fun tagOwnerId(context: Context): String = prefs(context).getString("tag_owner", "") ?: ""
     fun clear(context: Context) { prefs(context).edit().remove("session_code").remove("tag_owner").remove("previous_tag_owner").apply() }
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
