@@ -424,8 +424,8 @@ class BleGameService : Service() {
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel("lovanky_ble", "ЛОВАНКИ — Bluetooth", NotificationManager.IMPORTANCE_LOW))
-        val eventsChannel = NotificationChannel("lovanky_events_v2", "ЛОВАНКИ — Передача мітки", NotificationManager.IMPORTANCE_HIGH).apply {
+        manager.createNotificationChannel(NotificationChannel("lovanky_ble", "The Mark — Bluetooth", NotificationManager.IMPORTANCE_LOW))
+        val eventsChannel = NotificationChannel("lovanky_events_v2", "The Mark — Передача мітки", NotificationManager.IMPORTANCE_HIGH).apply {
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 250L, 120L, 350L)
             setSound(android.provider.Settings.System.DEFAULT_NOTIFICATION_URI, android.media.AudioAttributes.Builder()
@@ -435,7 +435,7 @@ class BleGameService : Service() {
     }
 
     private fun notification(message: String) = NotificationCompat.Builder(this, "lovanky_ble")
-        .setContentTitle("ЛОВАНКИ").setContentText(message)
+        .setContentTitle("The Mark").setContentText(message)
         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
 
     private fun updateNotification(message: String) {
