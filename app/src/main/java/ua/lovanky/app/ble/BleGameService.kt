@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.util.UUID
+import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import ua.lovanky.app.game.GameRepository
 
@@ -41,6 +42,8 @@ class BleGameService : Service() {
     private val firstSeen = ConcurrentHashMap<String, Long>()
     private val lastSeen = ConcurrentHashMap<String, Long>()
     private val clients = ConcurrentHashMap<String, BluetoothGatt>()
+    private val writeQueues = ConcurrentHashMap<String, ArrayDeque<ByteArray>>()
+    private val writesInFlight = ConcurrentHashMap.newKeySet<String>()
     private val peers = ConcurrentHashMap<String, Peer>()
     private val pendingOffers = ConcurrentHashMap<String, Offer>()
     private val offerScheduled = ConcurrentHashMap.newKeySet<String>()
@@ -193,6 +196,8 @@ class BleGameService : Service() {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 clients.remove(gatt.device.address)
                 peers.remove(gatt.device.address)
+                writeQueues.remove(gatt.device.address)
+                writesInFlight.remove(gatt.device.address)
                 try { gatt.close() } catch (_: Exception) { }
             }
         }
@@ -217,6 +222,12 @@ class BleGameService : Service() {
                 sendClient(gatt, JSONObject().put("type", "HELLO").put("id", playerId)
                     .put("name", playerName).put("owner", GameRepository.tagOwnerId(this@BleGameService)).toString())
             }
+        }
+
+        override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            writesInFlight.remove(gatt.device.address)
+            if (status == BluetoothGatt.GATT_SUCCESS) writeNext(gatt)
+            else handler.postDelayed({ writeNext(gatt) }, 250L)
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
@@ -324,17 +335,40 @@ class BleGameService : Service() {
     }
 
     private fun sendClient(gatt: BluetoothGatt, payload: String) {
-        val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(MESSAGE_UUID) ?: return
-        val bytes = payload.toByteArray(Charsets.UTF_8)
+        val address = gatt.device.address
+        val queue = writeQueues.getOrPut(address) { ArrayDeque() }
+        synchronized(queue) { queue.addLast(payload.toByteArray(Charsets.UTF_8)) }
+        writeNext(gatt)
+    }
+
+    private fun writeNext(gatt: BluetoothGatt) {
+        val address = gatt.device.address
+        if (!writesInFlight.add(address)) return
+        val queue = writeQueues[address]
+        val bytes = if (queue == null) null else synchronized(queue) {
+            if (queue.isEmpty()) null else queue.removeFirst()
+        }
+        if (bytes == null) { writesInFlight.remove(address); return }
+        val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(MESSAGE_UUID)
+        if (characteristic == null) { writesInFlight.remove(address); return }
         try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                gatt.writeCharacteristic(characteristic, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            val accepted = if (Build.VERSION.SDK_INT >= 33) {
+                gatt.writeCharacteristic(characteristic, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
             } else {
                 characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                 characteristic.value = bytes
                 gatt.writeCharacteristic(characteristic)
             }
-        } catch (_: Exception) { }
+            if (!accepted) {
+                writesInFlight.remove(address)
+                if (queue != null) synchronized(queue) { queue.addFirst(bytes) }
+                handler.postDelayed({ writeNext(gatt) }, 300L)
+            }
+        } catch (_: Exception) {
+            writesInFlight.remove(address)
+            if (queue != null) synchronized(queue) { queue.addFirst(bytes) }
+            handler.postDelayed({ writeNext(gatt) }, 500L)
+        }
     }
 
     private fun sendServer(device: BluetoothDevice, message: JSONObject) {
@@ -356,6 +390,8 @@ class BleGameService : Service() {
         advertiseCallback = null
         clients.values.forEach { try { it.disconnect(); it.close() } catch (_: Exception) { } }
         clients.clear()
+        writeQueues.clear()
+        writesInFlight.clear()
         peers.clear()
         firstSeen.clear()
         lastSeen.clear()
