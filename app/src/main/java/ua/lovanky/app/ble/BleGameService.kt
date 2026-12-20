@@ -282,9 +282,14 @@ class BleGameService : Service() {
                 val offer = Offer(message.optString("fromId"), message.optString("fromName"),
                     message.optString("toId"), message.optString("toName"))
                 if (offer.toId != playerId || offer.fromId.isBlank()) return
-                val owner = GameRepository.tagOwnerId(this)
-                if (owner.isNotBlank() && owner != offer.fromId) return
-                if (owner.isBlank()) GameRepository.setTagOwner(this, offer.fromId)
+                // The connected peer is the authority for an OFFER: local STATE can be stale
+                // after a previous handoff, especially when several phones discover each other at once.
+                val knownPeer = peers[address]
+                if (knownPeer == null || knownPeer.id != offer.fromId) return
+                if (offer.toId != playerId || offer.fromId == playerId) return
+                if (GameRepository.tagOwnerId(this) != offer.fromId) {
+                    GameRepository.syncTagOwner(this, offer.fromId)
+                }
                 sendServer(device, JSONObject().put("type", "ACCEPT").put("fromId", offer.fromId)
                     .put("toId", offer.toId))
             }
@@ -297,15 +302,19 @@ class BleGameService : Service() {
                 val toId = message.optString("toId")
                 val fromName = message.optString("fromName")
                 if (toId != playerId || fromId.isBlank()) return
+                // Accept COMMIT from the peer that sent the matching OFFER, even if our
+                // cached owner was stale. Otherwise the chain stops after the first transfer.
+                val knownPeer = peers[address]
+                if (knownPeer == null || knownPeer.id != fromId || toId != playerId) return
                 val owner = GameRepository.tagOwnerId(this)
-                if (owner.isBlank() || owner == fromId) {
+                if (owner != toId) {
                     GameRepository.setTagOwner(this, toId, fromId)
                     GameRepository.recordReceivedTag(this)
                     postEvent(localized("Тобі передали мітку", "You received the tag", "Otrzymujesz znacznik"), localized("${fromName} передав тобі мітку. Тепер ти ловець!", "${fromName} passed you the tag. You are IT!", "${fromName} przekazał Ci znacznik. Teraz gonisz!"))
                     updateNotification(localized("Ти отримав мітку від ${fromName}", "You received the tag from ${fromName}", "Otrzymałeś znacznik od ${fromName}"))
-                    sendServer(device, JSONObject().put("type", "COMMITTED").put("owner", toId))
-                    broadcastState()
                 }
+                sendServer(device, JSONObject().put("type", "COMMITTED").put("owner", toId))
+                broadcastState()
             }
         }
     }
