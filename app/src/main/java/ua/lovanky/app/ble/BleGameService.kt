@@ -337,6 +337,9 @@ class BleGameService : Service() {
                 if (id.isBlank() || id == playerId) return
                 peers[address] = Peer(id, name)
                 publishPeers()
+                // If this phone currently owns the tag, automatically offer it to a newly
+                // discovered eligible player. The delayed task rechecks ownership/cooldown.
+                if (GameRepository.isTagHolder(this)) scheduleOffer(address)
                 val owner = GameRepository.tagOwnerId(this)
                 if (owner.isNotBlank()) sendServer(device, JSONObject().put("type", "STATE").put("owner", owner))
             }
@@ -351,8 +354,12 @@ class BleGameService : Service() {
                 if (GameRepository.tagOwnerId(this) != offer.fromId) {
                     GameRepository.syncTagOwner(this, offer.fromId)
                 }
-                sendServer(device, JSONObject().put("type", "ACCEPT").put("fromId", offer.fromId)
-                    .put("toId", offer.toId))
+                val accept = JSONObject().put("type", "ACCEPT").put("fromId", offer.fromId)
+                    .put("toId", offer.toId).toString()
+                // Prefer the reverse GATT client write for the acknowledgement; notifications
+                // can be unavailable briefly while the peer is still enabling its CCCD.
+                clients[address]?.let { sendClient(it, accept) }
+                    ?: sendServer(device, JSONObject(accept))
             }
             "STATE" -> {
                 val owner = message.optString("owner")
@@ -373,7 +380,9 @@ class BleGameService : Service() {
                     postEvent(localized("Тобі передали мітку", "You received the tag", "Otrzymujesz znacznik"), localized("${fromName} передав тобі мітку. Тепер ти ловець!", "${fromName} passed you the tag. You are IT!", "${fromName} przekazał Ci znacznik. Teraz gonisz!"))
                     updateNotification(localized("Ти отримав мітку від ${fromName}", "You received the tag from ${fromName}", "Otrzymałeś znacznik od ${fromName}"))
                 }
-                sendServer(device, JSONObject().put("type", "COMMITTED").put("owner", toId))
+                val committed = JSONObject().put("type", "COMMITTED").put("owner", toId).toString()
+                clients[address]?.let { sendClient(it, committed) }
+                    ?: sendServer(device, JSONObject(committed))
                 broadcastState()
             }
         }
