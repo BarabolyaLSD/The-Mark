@@ -1,4 +1,4 @@
-# The Mark — Android
+# TAGRUN — Android
 
 Офлайн-застосунок для гри в лованки між Android-телефонами поблизу.
 
