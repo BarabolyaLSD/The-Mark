@@ -355,6 +355,7 @@ class MainActivity : ComponentActivity() {
             registered = true
         }
         tagHolder = GameRepository.isTagHolder(this)
+        receivedTags = GameRepository.receivedTagCount(this)
     }
     override fun onStop() {
         if (registered) { unregisterReceiver(receiver); registered = false }
