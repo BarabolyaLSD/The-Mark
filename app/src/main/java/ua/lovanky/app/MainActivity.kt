@@ -226,7 +226,7 @@ class MainActivity : ComponentActivity() {
                                     Divider(color = Color(0xFF3B5B4E))
                                     Text(tr("ПРИЄДНАТИСЯ ДО СЕСІЇ", language), color = mint, fontWeight = FontWeight.Bold)
                                     OutlinedTextField(gameCode, { gameCode = it.uppercase(Locale.ROOT).filter(Char::isLetterOrDigit).take(6) },
-                                        label = { Text(tr("Код із 6 символів", language)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        label = { Text(tr("Код із 6 символів", language)) }, enabled = activeCode.isBlank(), singleLine = true, modifier = Modifier.fillMaxWidth())
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(enabled = activeCode.isBlank() && nickname.isNotBlank() && gameCode.length == 6 && hasBlePermissions, onClick = {
                                             if (!ensureBluetoothEnabled()) { status = tr("Увімкни Bluetooth і повтори спробу.", language); return@Button }
@@ -236,7 +236,7 @@ class MainActivity : ComponentActivity() {
                                             startBle(activeCode, nickname, false); status = tr("Шукаємо гравців цієї сесії через Bluetooth.", language)
                                             screen = GameScreen.SESSION
                                         }, modifier = Modifier.weight(1f).height(50.dp)) { Text(tr("ПРИЄДНАТИСЯ", language)) }
-                                        OutlinedButton(onClick = {
+                                        OutlinedButton(enabled = activeCode.isBlank(), onClick = {
                                             GmsBarcodeScanning.getClient(this@MainActivity).startScan()
                                                 .addOnSuccessListener { barcode ->
                                                     val raw = barcode.rawValue.orEmpty().trim().uppercase(Locale.ROOT)
