@@ -55,7 +55,7 @@ class BleGameService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(41, notification("Підготовка Bluetooth…"))
+        startForeground(41, notification(localized("Підготовка Bluetooth…", "Preparing Bluetooth…", "Przygotowywanie Bluetooth…")))
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         scanner = adapter?.bluetoothLeScanner
         advertiser = adapter?.bluetoothLeAdvertiser
@@ -88,7 +88,7 @@ class BleGameService : Service() {
             service.addCharacteristic(messageCharacteristic)
             gattServer?.addService(service)
         } catch (_: Exception) {
-            updateNotification("Не вдалося запустити BLE-з'єднання")
+            updateNotification(localized("Не вдалося запустити BLE-з'єднання", "Could not start BLE connection", "Nie udało się uruchomić połączenia BLE"))
         }
     }
 
@@ -113,19 +113,19 @@ class BleGameService : Service() {
 
     private fun startBle() {
         if (!sessionCode.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) {
-            updateNotification("Невірний код сесії")
+            updateNotification(localized("Невірний код сесії", "Invalid session code", "Nieprawidłowy kod sesji"))
             stopSelf()
             return
         }
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         if (adapter == null || !adapter.isEnabled) {
-            updateNotification("Увімкни Bluetooth і перезапусти пошук")
+            updateNotification(localized("Увімкни Bluetooth і перезапусти пошук", "Turn on Bluetooth and restart scanning", "Włącz Bluetooth i uruchom skanowanie ponownie"))
             return
         }
         val bleScanner = scanner
         val bleAdvertiser = advertiser
         if (bleScanner == null || bleAdvertiser == null) {
-            updateNotification("Телефон не підтримує BLE-сканування або рекламу")
+            updateNotification(localized("Телефон не підтримує BLE-сканування або рекламу", "This phone does not support BLE scanning or advertising", "Ten telefon nie obsługuje skanowania ani reklam BLE"))
             return
         }
         val token = ByteBuffer.allocate(4).putInt(sessionCode.hashCode()).array()
@@ -146,31 +146,31 @@ class BleGameService : Service() {
                         else result.device.connectGatt(this@BleGameService, false, clientCallback)
                         if (gatt != null) clients[address] = gatt
                     } catch (_: SecurityException) {
-                        updateNotification("Немає дозволу на BLE-з'єднання")
+                        updateNotification(localized("Немає дозволу на BLE-з'єднання", "BLE connection permission is missing", "Brak uprawnienia do połączenia BLE"))
                     } catch (e: Exception) {
-                        updateNotification("Не вдалося з'єднатися з телефоном: ${e.localizedMessage ?: "BLE"}")
+                        updateNotification(localized("Не вдалося з'єднатися з телефоном", "Could not connect to the phone", "Nie udało się połączyć z telefonem"))
                     }
                 }
                 scheduleOffer(address)
             }
             override fun onScanFailed(errorCode: Int) {
-                updateNotification("Помилка BLE-сканування ($errorCode)")
+                updateNotification(localized("Помилка BLE-сканування ($errorCode)", "BLE scan error ($errorCode)", "Błąd skanowania BLE ($errorCode)"))
             }
         }
         try {
             bleScanner.startScan(listOf(filter), settings, scanCallback)
         } catch (e: Exception) {
-            updateNotification("Не вдалося почати пошук Bluetooth")
+            updateNotification(localized("Не вдалося почати пошук Bluetooth", "Could not start Bluetooth scanning", "Nie udało się rozpocząć skanowania Bluetooth"))
             return
         }
 
         val data = AdvertiseData.Builder().addManufacturerData(COMPANY_ID, token).setIncludeDeviceName(false).build()
         advertiseCallback = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-                updateNotification("Гра активна • пошук гравців і передача мітки")
+                updateNotification(localized("Гра активна • пошук гравців і передача мітки", "Game active • searching for players and passing the tag", "Gra aktywna • wyszukiwanie graczy i przekazywanie znacznika"))
             }
             override fun onStartFailure(errorCode: Int) {
-                updateNotification("BLE-реклама не запустилась ($errorCode)")
+                updateNotification(localized("BLE-реклама не запустилась ($errorCode)", "BLE advertising failed ($errorCode)", "Nie udało się uruchomić reklam BLE ($errorCode)"))
             }
         }
         try {
@@ -182,7 +182,7 @@ class BleGameService : Service() {
                 data, advertiseCallback
             )
         } catch (_: Exception) {
-            updateNotification("Не вдалося запустити BLE-рекламу")
+            updateNotification(localized("Не вдалося запустити BLE-рекламу", "Could not start BLE advertising", "Nie udało się uruchomić reklam BLE"))
         }
     }
 
