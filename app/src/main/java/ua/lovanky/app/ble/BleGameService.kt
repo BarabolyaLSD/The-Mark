@@ -1,29 +1,52 @@
 package ua.lovanky.app.ble
 
 import android.app.*
-import android.bluetooth.BluetoothManager
+import android.bluetooth.*
 import android.bluetooth.le.*
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import ua.lovanky.app.game.GameRepository
 
-/** Offline BLE beacon. Manufacturer data keeps the advertisement below 31 bytes. */
+/** Offline BLE discovery and peer-to-peer tag transfer. */
 class BleGameService : Service() {
     companion object {
         const val EXTRA_CODE = "session_code"
         const val EXTRA_NAME = "player_name"
         const val EXTRA_HOST = "is_host"
         private const val COMPANY_ID = 0xFFFF
+        private val SERVICE_UUID: UUID = UUID.fromString("6d4f0001-7b6a-4f2c-9a31-4c4f56414e4b")
+        private val MESSAGE_UUID: UUID = UUID.fromString("6d4f0002-7b6a-4f2c-9a31-4c4f56414e4b")
+        private val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
+
     private var scanner: BluetoothLeScanner? = null
     private var advertiser: BluetoothLeAdvertiser? = null
     private var scanCallback: ScanCallback? = null
     private var advertiseCallback: AdvertiseCallback? = null
+    private var gattServer: BluetoothGattServer? = null
+    private var messageCharacteristic: BluetoothGattCharacteristic? = null
     private var sessionCode = ""
-    private var host = false
+    private var playerName = ""
+    private var playerId = ""
+    private val handler = Handler(Looper.getMainLooper())
+    private val firstSeen = ConcurrentHashMap<String, Long>()
+    private val lastSeen = ConcurrentHashMap<String, Long>()
+    private val clients = ConcurrentHashMap<String, BluetoothGatt>()
+    private val peers = ConcurrentHashMap<String, Peer>()
+    private val pendingOffers = ConcurrentHashMap<String, Offer>()
+    private val offerScheduled = ConcurrentHashMap.newKeySet<String>()
+
+    private data class Peer(val id: String, val name: String)
+    private data class Offer(val fromId: String, val fromName: String, val toId: String, val toName: String)
 
     override fun onCreate() {
         super.onCreate()
@@ -32,14 +55,55 @@ class BleGameService : Service() {
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         scanner = adapter?.bluetoothLeScanner
         advertiser = adapter?.bluetoothLeAdvertiser
+        openGattServer()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopBle()
         sessionCode = intent?.getStringExtra(EXTRA_CODE).orEmpty()
-        host = intent?.getBooleanExtra(EXTRA_HOST, false) ?: false
+        playerName = intent?.getStringExtra(EXTRA_NAME).orEmpty()
+        playerId = GameRepository.playerId(this)
         startBle()
         return START_NOT_STICKY
+    }
+
+    private fun openGattServer() {
+        try {
+            val manager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+            gattServer = manager.openGattServer(this, serverCallback)
+            val service = BluetoothGattService(SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+            messageCharacteristic = BluetoothGattCharacteristic(
+                MESSAGE_UUID,
+                BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+                BluetoothGattCharacteristic.PERMISSION_WRITE
+            )
+            messageCharacteristic?.addDescriptor(BluetoothGattDescriptor(
+                CCCD_UUID,
+                BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE
+            ))
+            service.addCharacteristic(messageCharacteristic)
+            gattServer?.addService(service)
+        } catch (_: Exception) {
+            updateNotification("Не вдалося запустити BLE-з'єднання")
+        }
+    }
+
+    private val serverCallback = object : BluetoothGattServerCallback() {
+        override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) peers.remove(device.address)
+        }
+
+        override fun onDescriptorWriteRequest(device: BluetoothDevice, requestId: Int, descriptor: BluetoothGattDescriptor,
+            preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray) {
+            if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, value)
+        }
+
+        override fun onCharacteristicWriteRequest(device: BluetoothDevice, requestId: Int,
+            characteristic: BluetoothGattCharacteristic, preparedWrite: Boolean, responseNeeded: Boolean,
+            offset: Int, value: ByteArray) {
+            if (characteristic.uuid == MESSAGE_UUID) handleIncoming(device, value)
+            if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+        }
     }
 
     private fun startBle() {
@@ -50,13 +114,13 @@ class BleGameService : Service() {
         }
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         if (adapter == null || !adapter.isEnabled) {
-            updateNotification("Увімкни Bluetooth і натисни кнопку пошуку ще раз")
+            updateNotification("Увімкни Bluetooth і перезапусти пошук")
             return
         }
         val bleScanner = scanner
         val bleAdvertiser = advertiser
         if (bleScanner == null || bleAdvertiser == null) {
-            updateNotification("Телефон не підтримує BLE-сканування або BLE-рекламу")
+            updateNotification("Телефон не підтримує BLE-сканування або рекламу")
             return
         }
         val token = ByteBuffer.allocate(4).putInt(sessionCode.hashCode()).array()
@@ -65,29 +129,43 @@ class BleGameService : Service() {
         scanCallback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val data = result.scanRecord?.getManufacturerSpecificData(COMPANY_ID) ?: return
-                if (data.contentEquals(token)) updateNotification("Знайдено телефон цієї гри поруч • сигнал ${result.rssi} dBm")
+                if (!data.contentEquals(token)) return
+                val address = result.device.address
+                val now = System.currentTimeMillis()
+                firstSeen.putIfAbsent(address, now)
+                lastSeen[address] = now
+                if (!clients.containsKey(address)) {
+                    try {
+                        val gatt = if (Build.VERSION.SDK_INT >= 23)
+                            result.device.connectGatt(this@BleGameService, false, clientCallback, BluetoothDevice.TRANSPORT_LE)
+                        else result.device.connectGatt(this@BleGameService, false, clientCallback)
+                        if (gatt != null) clients[address] = gatt
+                    } catch (_: SecurityException) {
+                        updateNotification("Немає дозволу на BLE-з'єднання")
+                    } catch (e: Exception) {
+                        updateNotification("Не вдалося з'єднатися з телефоном: ${e.localizedMessage ?: "BLE"}")
+                    }
+                }
+                scheduleOffer(address)
             }
             override fun onScanFailed(errorCode: Int) {
-                updateNotification("Помилка BLE-сканування ($errorCode). Перевір дозволи й Bluetooth.")
+                updateNotification("Помилка BLE-сканування ($errorCode)")
             }
         }
         try {
             bleScanner.startScan(listOf(filter), settings, scanCallback)
-        } catch (_: SecurityException) {
-            updateNotification("Немає дозволу на Bluetooth-сканування")
-            return
         } catch (e: Exception) {
-            updateNotification("Помилка запуску пошуку: ${e.localizedMessage ?: "BLE"}")
+            updateNotification("Не вдалося почати пошук Bluetooth")
             return
         }
 
         val data = AdvertiseData.Builder().addManufacturerData(COMPANY_ID, token).setIncludeDeviceName(false).build()
         advertiseCallback = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-                updateNotification(if (host) "Організатор транслює BLE-сесію" else "Шукаємо організатора поруч")
+                updateNotification("Гра активна • пошук гравців і передача мітки")
             }
             override fun onStartFailure(errorCode: Int) {
-                updateNotification("BLE-реклама не запустилась ($errorCode). Перевір сумісність телефона.")
+                updateNotification("BLE-реклама не запустилась ($errorCode)")
             }
         }
         try {
@@ -95,14 +173,154 @@ class BleGameService : Service() {
                 AdvertiseSettings.Builder()
                     .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                     .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                    .setConnectable(false).build(),
+                    .setConnectable(true).build(),
                 data, advertiseCallback
             )
-        } catch (_: SecurityException) {
-            updateNotification("Немає дозволу на Bluetooth-рекламу")
-        } catch (e: Exception) {
-            updateNotification("Помилка BLE-реклами: ${e.localizedMessage ?: "BLE"}")
+        } catch (_: Exception) {
+            updateNotification("Не вдалося запустити BLE-рекламу")
         }
+    }
+
+    private val clientCallback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                try { gatt.discoverServices() } catch (_: Exception) { }
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                clients.remove(gatt.device.address)
+                peers.remove(gatt.device.address)
+                try { gatt.close() } catch (_: Exception) { }
+            }
+        }
+
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) return
+            val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(MESSAGE_UUID) ?: return
+            try {
+                gatt.setCharacteristicNotification(characteristic, true)
+                val descriptor = characteristic.getDescriptor(CCCD_UUID) ?: return
+                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                gatt.writeDescriptor(descriptor)
+            } catch (_: Exception) { }
+        }
+
+        override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (descriptor.uuid == CCCD_UUID && status == BluetoothGatt.GATT_SUCCESS) {
+                sendClient(gatt, JSONObject().put("type", "HELLO").put("id", playerId)
+                    .put("name", playerName).put("owner", GameRepository.tagOwnerId(this@BleGameService)).toString())
+            }
+        }
+
+        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            handleClientMessage(gatt, characteristic.value ?: return)
+        }
+
+        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+            handleClientMessage(gatt, value)
+        }
+    }
+
+    private fun scheduleOffer(address: String) {
+        if (!offerScheduled.add(address)) return
+        handler.postDelayed({
+            offerScheduled.remove(address)
+            val last = lastSeen[address] ?: return@postDelayed
+            val peer = peers[address] ?: return@postDelayed
+            if (System.currentTimeMillis() - last > 1800) return@postDelayed
+            if (!GameRepository.isTagHolder(this)) return@postDelayed
+            if (peer.id == playerId || peer.id == GameRepository.tagOwnerId(this)) return@postDelayed
+            val gatt = clients[address] ?: return@postDelayed
+            val offer = Offer(playerId, playerName, peer.id, peer.name)
+            pendingOffers[address] = offer
+            sendClient(gatt, JSONObject().put("type", "OFFER").put("fromId", offer.fromId)
+                .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
+        }, 2500L)
+    }
+
+    private fun handleIncoming(device: BluetoothDevice, bytes: ByteArray) {
+        val message = try { JSONObject(String(bytes, Charsets.UTF_8)) } catch (_: Exception) { return }
+        val address = device.address
+        when (message.optString("type")) {
+            "HELLO" -> {
+                val id = message.optString("id")
+                val name = message.optString("name")
+                if (id.isBlank() || id == playerId) return
+                peers[address] = Peer(id, name)
+                val owner = GameRepository.tagOwnerId(this)
+                if (owner.isNotBlank()) sendServer(device, JSONObject().put("type", "STATE").put("owner", owner).toString())
+                scheduleOffer(address)
+            }
+            "OFFER" -> {
+                val offer = Offer(message.optString("fromId"), message.optString("fromName"),
+                    message.optString("toId"), message.optString("toName"))
+                if (offer.toId != playerId || offer.fromId.isBlank()) return
+                val owner = GameRepository.tagOwnerId(this)
+                if (owner.isNotBlank() && owner != offer.fromId) return
+                if (owner.isBlank()) GameRepository.setTagOwner(this, offer.fromId)
+                sendServer(device, JSONObject().put("type", "ACCEPT").put("fromId", offer.fromId)
+                    .put("toId", offer.toId).toString())
+            }
+            "COMMIT" -> {
+                val fromId = message.optString("fromId")
+                val toId = message.optString("toId")
+                val fromName = message.optString("fromName")
+                if (toId != playerId || fromId.isBlank()) return
+                val owner = GameRepository.tagOwnerId(this)
+                if (owner.isBlank() || owner == fromId) {
+                    GameRepository.setTagOwner(this, toId, fromId)
+                    postEvent("Тобі передали мітку", "${fromName} передав тобі мітку. Тепер ти ловець!")
+                }
+            }
+        }
+    }
+
+    private fun handleClientMessage(gatt: BluetoothGatt, bytes: ByteArray) {
+        val message = try { JSONObject(String(bytes, Charsets.UTF_8)) } catch (_: Exception) { return }
+        val address = gatt.device.address
+        when (message.optString("type")) {
+            "STATE" -> {
+                val owner = message.optString("owner")
+                if (owner.isNotBlank() && GameRepository.tagOwnerId(this).isBlank()) {
+                    GameRepository.setTagOwner(this, owner)
+                }
+                scheduleOffer(address)
+            }
+            "ACCEPT" -> {
+                val offer = pendingOffers.remove(address) ?: return
+                if (message.optString("fromId") != offer.fromId || message.optString("toId") != offer.toId) return
+                if (GameRepository.transferTag(this, offer.fromId, offer.toId)) {
+                    postEvent("Мітку передано", "Ти передав мітку гравцю ${offer.toName}.")
+                    sendClient(gatt, JSONObject().put("type", "COMMIT").put("fromId", offer.fromId)
+                        .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
+                    updateNotification("Мітку передано гравцю ${offer.toName}")
+                }
+            }
+        }
+    }
+
+    private fun sendClient(gatt: BluetoothGatt, payload: String) {
+        val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(MESSAGE_UUID) ?: return
+        val bytes = payload.toByteArray(Charsets.UTF_8)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                gatt.writeCharacteristic(characteristic, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            } else {
+                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                characteristic.value = bytes
+                gatt.writeCharacteristic(characteristic)
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun sendServer(device: BluetoothDevice, message: JSONObject) {
+        val characteristic = messageCharacteristic ?: return
+        val bytes = message.toString().toByteArray(Charsets.UTF_8)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) gattServer?.notifyCharacteristicChanged(device, characteristic, false, bytes)
+            else {
+                characteristic.value = bytes
+                gattServer?.notifyCharacteristicChanged(device, characteristic, false)
+            }
+        } catch (_: Exception) { }
     }
 
     private fun stopBle() {
@@ -110,15 +328,43 @@ class BleGameService : Service() {
         try { advertiseCallback?.let { advertiser?.stopAdvertising(it) } } catch (_: Exception) { }
         scanCallback = null
         advertiseCallback = null
+        clients.values.forEach { try { it.disconnect(); it.close() } catch (_: Exception) { } }
+        clients.clear()
+        peers.clear()
+        firstSeen.clear()
+        lastSeen.clear()
+        pendingOffers.clear()
+        offerScheduled.clear()
     }
+
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("lovanky_ble", "ЛОВАНКИ — Bluetooth", NotificationManager.IMPORTANCE_LOW))
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("lovanky_ble", "ЛОВАНКИ — Bluetooth", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel("lovanky_events", "ЛОВАНКИ — Передача мітки", NotificationManager.IMPORTANCE_DEFAULT))
     }
+
     private fun notification(message: String) = NotificationCompat.Builder(this, "lovanky_ble")
         .setContentTitle("ЛОВАНКИ").setContentText(message)
         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
-    private fun updateNotification(message: String) { getSystemService(NotificationManager::class.java).notify(41, notification(message)) }
-    override fun onDestroy() { stopBle(); super.onDestroy() }
+
+    private fun updateNotification(message: String) {
+        getSystemService(NotificationManager::class.java).notify(41, notification(message))
+    }
+
+    private fun postEvent(title: String, message: String) {
+        val notification = NotificationCompat.Builder(this, "lovanky_events")
+            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setContentTitle(title).setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setAutoCancel(true).build()
+        getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
+    }
+
+    override fun onDestroy() {
+        stopBle()
+        try { gattServer?.close() } catch (_: Exception) { }
+        super.onDestroy()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 }
