@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -93,8 +94,11 @@ class MainActivity : ComponentActivity() {
                 }) { padding ->
                     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Image(painter = painterResource(R.drawable.the_mark_icon), contentDescription = "The Mark",
+                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
+                            Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("ЛОВАНКИ", fontSize = 28.sp, fontWeight = FontWeight.Black, color = mint, letterSpacing = 3.sp)
+                                Text("THE MARK", fontSize = 28.sp, fontWeight = FontWeight.Black, color = mint, letterSpacing = 3.sp)
                                 Text("ГРА ПОЧИНАЄТЬСЯ ПОРУЧ", fontSize = 10.sp, color = amber, letterSpacing = 2.sp)
                             }
                             Surface(shape = CircleShape, color = panel) { Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Text(avatar, fontSize = 28.sp) } }
