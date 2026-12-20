@@ -30,7 +30,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private var hasBlePermissions by mutableStateOf(false)
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        hasBlePermissions = result.values.all { it } && requiredPermissions().all {
+        hasBlePermissions = bluetoothPermissions().all {
             ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
         }
     }
@@ -128,21 +128,20 @@ class MainActivity : ComponentActivity() {
         return bitmap
     }
 
-    private fun requiredPermissions(): List<String> {
+    private fun bluetoothPermissions(): List<String> {
         val result = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 31) {
             result += Manifest.permission.BLUETOOTH_SCAN
             result += Manifest.permission.BLUETOOTH_ADVERTISE
             result += Manifest.permission.BLUETOOTH_CONNECT
         } else result += Manifest.permission.ACCESS_FINE_LOCATION
-        if (Build.VERSION.SDK_INT >= 33) result += Manifest.permission.POST_NOTIFICATIONS
         return result
     }
 
     private fun requestNeededPermissions() {
-        val required = requiredPermissions()
+        val required = bluetoothPermissions() + if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
         val missing = required.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        hasBlePermissions = missing.isEmpty()
+        hasBlePermissions = bluetoothPermissions().all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
     }
 }
