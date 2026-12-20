@@ -44,6 +44,8 @@ class BleGameService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val firstSeen = ConcurrentHashMap<String, Long>()
     private val lastSeen = ConcurrentHashMap<String, Long>()
+    // Android BLE scan callbacks can be intermittent on some devices; tolerate brief gaps.
+    private val visibilityTimeoutMs = 15000L
     private val clients = ConcurrentHashMap<String, BluetoothGatt>()
     private val writeQueues = ConcurrentHashMap<String, ArrayDeque<ByteArray>>()
     private val writesInFlight = ConcurrentHashMap.newKeySet<String>()
@@ -286,7 +288,7 @@ class BleGameService : Service() {
         val peer = peers[address] ?: return false
         val last = lastSeen[address] ?: return false
         return peer.id == expectedId && clients.containsKey(address) &&
-            System.currentTimeMillis() - last <= 7000L
+            System.currentTimeMillis() - last <= visibilityTimeoutMs
     }
 
     private fun scheduleVisibilityExpiry(address: String) {
@@ -294,7 +296,7 @@ class BleGameService : Service() {
         handler.postDelayed({
             visibilityExpiryScheduled.remove(address)
             val last = lastSeen[address] ?: 0L
-            if (System.currentTimeMillis() - last > 7000L) {
+            if (System.currentTimeMillis() - last > visibilityTimeoutMs) {
                 val removed = peers.remove(address)
                 pendingOffers.remove(address)
                 offerScheduled.remove(address)
@@ -302,7 +304,7 @@ class BleGameService : Service() {
             } else {
                 scheduleVisibilityExpiry(address)
             }
-        }, 7100L)
+        }, visibilityTimeoutMs + 500L)
     }
 
     private fun requestTransferTo(targetId: String) {
@@ -449,7 +451,7 @@ class BleGameService : Service() {
                 val seenAt = lastSeen[address] ?: 0L
                 val directlyVisible = remoteId.isNotBlank() && remoteId != playerId &&
                     remoteName.isNotBlank() &&
-                    System.currentTimeMillis() - seenAt <= 7000L &&
+                    System.currentTimeMillis() - seenAt <= visibilityTimeoutMs &&
                     clients.containsKey(address)
                 if (directlyVisible) {
                     peers[address] = Peer(remoteId, remoteName)
@@ -491,7 +493,7 @@ class BleGameService : Service() {
     private fun publishPeers() {
         val activePeers = peers.entries.filter { (address, peer) ->
             val seen = lastSeen[address] ?: 0L
-            peer.name.isNotBlank() && System.currentTimeMillis() - seen <= 7000L
+            peer.name.isNotBlank() && System.currentTimeMillis() - seen <= visibilityTimeoutMs
         }.distinctBy { it.value.id }
         val names = activePeers.map { it.value.name }
         val ids = activePeers.map { it.value.id }
