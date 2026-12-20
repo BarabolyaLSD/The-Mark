@@ -255,7 +255,7 @@ class BleGameService : Service() {
                 if (id.isBlank() || id == playerId) return
                 peers[address] = Peer(id, name)
                 val owner = GameRepository.tagOwnerId(this)
-                if (owner.isNotBlank()) sendServer(device, JSONObject().put("type", "STATE").put("owner", owner).toString())
+                if (owner.isNotBlank()) sendServer(device, JSONObject().put("type", "STATE").put("owner", owner))
                 scheduleOffer(address)
             }
             "OFFER" -> {
@@ -266,7 +266,7 @@ class BleGameService : Service() {
                 if (owner.isNotBlank() && owner != offer.fromId) return
                 if (owner.isBlank()) GameRepository.setTagOwner(this, offer.fromId)
                 sendServer(device, JSONObject().put("type", "ACCEPT").put("fromId", offer.fromId)
-                    .put("toId", offer.toId).toString())
+                    .put("toId", offer.toId))
             }
             "STATE" -> {
                 val owner = message.optString("owner")
