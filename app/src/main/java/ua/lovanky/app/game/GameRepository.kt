@@ -28,6 +28,10 @@ object GameRepository {
     }
     fun currentCode(context: Context) = prefs(context).getString("session_code", "") ?: ""
     fun currentName(context: Context) = prefs(context).getString("player_name", "") ?: ""
+    fun currentAvatar(context: Context) = prefs(context).getString("player_avatar", "🐺") ?: "🐺"
+    fun saveProfile(context: Context, nickname: String, avatar: String) {
+        prefs(context).edit().putString("player_name", nickname.trim()).putString("player_avatar", avatar).apply()
+    }
     fun isTagHolder(context: Context): Boolean = prefs(context).getString("tag_owner", "") == playerId(context)
     fun tagOwnerId(context: Context): String = prefs(context).getString("tag_owner", "") ?: ""
     fun isRecentPreviousHolder(context: Context, candidateId: String): Boolean {
@@ -37,7 +41,15 @@ object GameRepository {
         val transferSession = p.getString("previous_transfer_session_code", "") ?: ""
         val currentSession = p.getString("session_code", "") ?: ""
         return candidateId.isNotBlank() && candidateId == previous && currentSession.isNotBlank() &&
-            transferSession == currentSession && System.currentTimeMillis() - transferredAt < 15_000L
+            transferSession == currentSession && System.currentTimeMillis() - transferredAt < 300_000L
+    }
+    fun cooldownRemainingMs(context: Context): Long {
+        val p = prefs(context)
+        if ((p.getString("previous_tag_owner", "") ?: "") != playerId(context)) return 0L
+        val transferSession = p.getString("previous_transfer_session_code", "") ?: ""
+        if (transferSession != currentCode(context)) return 0L
+        val elapsed = System.currentTimeMillis() - p.getLong("last_transfer_at", 0L)
+        return (300_000L - elapsed).coerceAtLeast(0L)
     }
     fun syncTagOwner(context: Context, ownerId: String) {
         if (ownerId.isBlank()) return
