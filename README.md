@@ -1,50 +1,14 @@
-# The-Mark — Лованки
+# ЛОВАНКИ — Android
 
-Android-застосунок для міської гри «Лованки» у реальному часі.
+Офлайн-застосунок для гри в лованки між Android-телефонами поблизу.
 
-## Поточні можливості
+- Інтернет не використовується: дозвіл INTERNET відсутній.
+- Firebase, сервери та хмарна синхронізація видалені.
+- Створення локальної сесії з 6-символьним ключем.
+- QR-код містить ключ сесії.
+- Локальне BLE-оголошення та пошук телефонів тієї самої сесії.
+- BLE foreground service із постійним системним сповіщенням.
 
-- Створення онлайн-сесії з випадковим 6-символьним ключем.
-- Приєднання до сесії за ключем.
-- Генерація QR-коду для запрошення.
-- Сканування QR-коду через Google Code Scanner.
-- Список гравців оновлюється в реальному часі через Cloud Firestore.
-- Анонімна авторизація гравців через Firebase Authentication.
+GitHub Actions збирає debug APK на кожен push у main; артефакт називається `lovanky-debug-apk`.
 
-## Налаштування Firebase (обов’язково для онлайн-гри)
-
-1. Створи Firebase project у Firebase Console.
-2. Додай Android app з package name `ua.lovanky.app`.
-3. Увімкни **Authentication → Sign-in method → Anonymous**.
-4. Створи Cloud Firestore database.
-5. Опублікуй правила з файлу `firestore.rules` у Firestore Rules.
-6. Візьми Web API key, Android App ID, Project ID і Sender ID з налаштувань Firebase project.
-7. Для локальної збірки додай у кореневий `gradle.properties`:
-
-```properties
-FIREBASE_API_KEY=your_web_api_key
-FIREBASE_APP_ID=your_android_app_id
-FIREBASE_PROJECT_ID=your_project_id
-FIREBASE_SENDER_ID=your_sender_id
-```
-
-Для GitHub Actions додай ці самі значення як repository secrets з назвами `FIREBASE_API_KEY`, `FIREBASE_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_SENDER_ID`. CI передасть їх Gradle без запису секретів у репозиторій.
-
-Без цих параметрів APK збирається, але створення та приєднання до онлайн-сесій не працюватимуть.
-
-## Технічний стан
-
-- Kotlin, Android, Jetpack Compose.
-- Firebase Authentication + Cloud Firestore для лобі.
-- Google ML Kit Code Scanner для QR.
-- ZXing для генерації QR.
-- BLE foreground service — початковий транспортний прототип.
-
-## Що ще не реалізовано
-
-- Повний життєвий цикл гри (старт/завершення/повторне підключення).
-- Серверна атомарна передача мітки з блокуванням повернення попередньому ловцеві.
-- BLE-перевірка близькості між учасниками.
-- Push-повідомлення про передачу мітки.
-
-BLE RSSI не гарантує точного вимірювання відстані. Виявлення пристрою саме по собі не повинно передавати мітку.
+Поточний код — лише офлайн BLE-фундамент. Обмін даними GATT, синхронізація гравців, атомарна передача мітки, заборона повернення попередньому ловцю та сповіщення про фактичну передачу ще не реалізовані. RSSI не вимірює точну відстань.
