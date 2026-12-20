@@ -47,8 +47,13 @@ class BleGameService : Service() {
     private val clients = ConcurrentHashMap<String, BluetoothGatt>()
     private val writeQueues = ConcurrentHashMap<String, ArrayDeque<ByteArray>>()
     private val writesInFlight = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightWrites = ConcurrentHashMap<String, ByteArray>()
+    private val serverNotificationQueue = ArrayDeque<Pair<BluetoothDevice, ByteArray>>()
+    private val notificationSubscribers = ConcurrentHashMap.newKeySet<String>()
+    private var serverNotificationInFlight = false
     private val peers = ConcurrentHashMap<String, Peer>()
     private val pendingOffers = ConcurrentHashMap<String, Offer>()
+    private val pendingCommits = ConcurrentHashMap<String, Offer>()
     private val offerScheduled = ConcurrentHashMap.newKeySet<String>()
 
     private data class Peer(val id: String, val name: String)
@@ -100,13 +105,29 @@ class BleGameService : Service() {
 
     private val serverCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_DISCONNECTED) { peers.remove(device.address); publishPeers() }
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                notificationSubscribers.remove(device.address)
+                peers.remove(device.address)
+                publishPeers()
+            }
         }
 
         override fun onDescriptorWriteRequest(device: BluetoothDevice, requestId: Int, descriptor: BluetoothGattDescriptor,
             preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray) {
+            if (descriptor.uuid == CCCD_UUID) {
+                if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
+                    notificationSubscribers.add(device.address)
+                } else {
+                    notificationSubscribers.remove(device.address)
+                }
+            }
             descriptor.value = value
             if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, value)
+        }
+
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            synchronized(serverNotificationQueue) { serverNotificationInFlight = false }
+            drainServerNotifications()
         }
 
         override fun onCharacteristicWriteRequest(device: BluetoothDevice, requestId: Int,
@@ -238,9 +259,16 @@ class BleGameService : Service() {
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            writesInFlight.remove(gatt.device.address)
-            if (status == BluetoothGatt.GATT_SUCCESS) writeNext(gatt)
-            else handler.postDelayed({ writeNext(gatt) }, 250L)
+            val address = gatt.device.address
+            val completed = inFlightWrites.remove(address)
+            writesInFlight.remove(address)
+            if (status != BluetoothGatt.GATT_SUCCESS && completed != null) {
+                val queue = writeQueues.getOrPut(address) { ArrayDeque() }
+                synchronized(queue) { queue.addFirst(completed) }
+                handler.postDelayed({ writeNext(gatt) }, 350L)
+            } else {
+                writeNext(gatt)
+            }
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
@@ -279,8 +307,7 @@ class BleGameService : Service() {
         val peer = entry.value
         val offer = Offer(playerId, playerName, peer.id, peer.name)
         pendingOffers[address] = offer
-        sendClient(gatt, JSONObject().put("type", "OFFER").put("fromId", offer.fromId)
-            .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
+        sendOfferWithRetry(gatt, offer, 1)
         updateNotification(localized("Очікуємо підтвердження передачі мітки", "Waiting for tag transfer confirmation", "Oczekiwanie na potwierdzenie przekazania znacznika"))
     }
 
@@ -296,8 +323,7 @@ class BleGameService : Service() {
             val gatt = clients[address] ?: return@postDelayed
             val offer = Offer(playerId, playerName, peer.id, peer.name)
             pendingOffers[address] = offer
-            sendClient(gatt, JSONObject().put("type", "OFFER").put("fromId", offer.fromId)
-                .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
+            sendOfferWithRetry(gatt, offer, 1)
         }, 2500L)
     }
 
@@ -366,20 +392,25 @@ class BleGameService : Service() {
             "COMMITTED" -> {
                 val owner = message.optString("owner")
                 if (owner.isNotBlank()) GameRepository.syncTagOwner(this, owner)
+                pendingCommits.remove(address)
             }
             "PEERS" -> {
                 // A remote peer's peer list has no stable local BLE addresses or player IDs.
                 // Do not publish it as this phone's local list: it can overwrite selectable peers.
             }
             "ACCEPT" -> {
-                val offer = pendingOffers.remove(address) ?: return
+                val offer = pendingOffers[address] ?: return
                 if (message.optString("fromId") != offer.fromId || message.optString("toId") != offer.toId) return
-                if (GameRepository.transferTag(this, offer.fromId, offer.toId)) {
-                    postEvent(localized("Мітку передано", "Tag passed", "Znacznik przekazany"), localized("Ти передав мітку гравцю ${offer.toName}.", "You passed the tag to ${offer.toName}.", "Przekazałeś znacznik graczowi ${offer.toName}."))
-                    sendClient(gatt, JSONObject().put("type", "COMMIT").put("fromId", offer.fromId)
-                        .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
-                    updateNotification(localized("Мітку передано гравцю ${offer.toName}", "Tag passed to ${offer.toName}", "Znacznik przekazany graczowi ${offer.toName}"))
+                if (!GameRepository.transferTag(this, offer.fromId, offer.toId)) {
+                    pendingOffers.remove(address)
+                    updateNotification(localized("Передачу не підтверджено: змінився власник мітки", "Transfer rejected: tag owner changed", "Przekazanie odrzucone: zmienił się posiadacz znacznika"))
+                    return
                 }
+                pendingOffers.remove(address)
+                pendingCommits[address] = offer
+                postEvent(localized("Мітку передано", "Tag passed", "Znacznik przekazany"), localized("Ти передав мітку гравцю ${offer.toName}.", "You passed the tag to ${offer.toName}.", "Przekazałeś znacznik graczowi ${offer.toName}."))
+                sendCommitWithRetry(gatt, offer, 1)
+                updateNotification(localized("Підтверджуємо передачу гравцю ${offer.toName}…", "Confirming transfer to ${offer.toName}…", "Potwierdzanie przekazania graczowi ${offer.toName}…"))
             }
         }
     }
@@ -406,6 +437,27 @@ class BleGameService : Service() {
         clients.values.forEach { sendClient(it, message) }
     }
 
+    private fun sendOfferWithRetry(gatt: BluetoothGatt, offer: Offer, attempt: Int) {
+        val address = gatt.device.address
+        if (pendingOffers[address] != offer) return
+        sendClient(gatt, JSONObject().put("type", "OFFER").put("fromId", offer.fromId)
+            .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
+        if (attempt < 4) handler.postDelayed({
+            if (pendingOffers[address] == offer) sendOfferWithRetry(gatt, offer, attempt + 1)
+        }, 1200L)
+    }
+
+    private fun sendCommitWithRetry(gatt: BluetoothGatt, offer: Offer, attempt: Int) {
+        val address = gatt.device.address
+        if (pendingCommits[address] != offer) return
+        sendClient(gatt, JSONObject().put("type", "COMMIT").put("fromId", offer.fromId)
+            .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
+        if (attempt < 6) handler.postDelayed({
+            if (pendingCommits[address] == offer) sendCommitWithRetry(gatt, offer, attempt + 1)
+            else if (pendingCommits[address] == null) updateNotification(localized("Передачу мітки підтверджено", "Tag transfer confirmed", "Przekazanie znacznika potwierdzone"))
+        }, 1200L)
+    }
+
     private fun sendClient(gatt: BluetoothGatt, payload: String) {
         val address = gatt.device.address
         val queue = writeQueues.getOrPut(address) { ArrayDeque() }
@@ -422,7 +474,12 @@ class BleGameService : Service() {
         }
         if (bytes == null) { writesInFlight.remove(address); return }
         val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(MESSAGE_UUID)
-        if (characteristic == null) { writesInFlight.remove(address); return }
+        if (characteristic == null) {
+            writesInFlight.remove(address)
+            if (queue != null) synchronized(queue) { queue.addFirst(bytes) }
+            return
+        }
+        inFlightWrites[address] = bytes
         try {
             val accepted = if (Build.VERSION.SDK_INT >= 33) {
                 gatt.writeCharacteristic(characteristic, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
@@ -433,26 +490,62 @@ class BleGameService : Service() {
             }
             if (!accepted) {
                 writesInFlight.remove(address)
+                inFlightWrites.remove(address)
                 if (queue != null) synchronized(queue) { queue.addFirst(bytes) }
                 handler.postDelayed({ writeNext(gatt) }, 300L)
             }
         } catch (_: Exception) {
             writesInFlight.remove(address)
+            inFlightWrites.remove(address)
             if (queue != null) synchronized(queue) { queue.addFirst(bytes) }
             handler.postDelayed({ writeNext(gatt) }, 500L)
         }
     }
 
     private fun sendServer(device: BluetoothDevice, message: JSONObject) {
-        val characteristic = messageCharacteristic ?: return
+        if (!notificationSubscribers.contains(device.address)) return
         val bytes = message.toString().toByteArray(Charsets.UTF_8)
-        try {
-            if (Build.VERSION.SDK_INT >= 33) gattServer?.notifyCharacteristicChanged(device, characteristic, false, bytes)
-            else {
-                characteristic.value = bytes
-                gattServer?.notifyCharacteristicChanged(device, characteristic, false)
+        handler.post {
+            synchronized(serverNotificationQueue) {
+                serverNotificationQueue.addLast(device to bytes)
             }
-        } catch (_: Exception) { }
+            drainServerNotifications()
+        }
+    }
+
+    private fun drainServerNotifications() {
+        val next = synchronized(serverNotificationQueue) {
+            if (serverNotificationInFlight || serverNotificationQueue.isEmpty()) return
+            serverNotificationInFlight = true
+            serverNotificationQueue.removeFirst()
+        }
+        val characteristic = messageCharacteristic
+        val server = gattServer
+        if (characteristic == null || server == null) {
+            synchronized(serverNotificationQueue) { serverNotificationInFlight = false }
+            return
+        }
+        try {
+            val accepted = if (Build.VERSION.SDK_INT >= 33) {
+                server.notifyCharacteristicChanged(next.first, characteristic, false, next.second) == BluetoothStatusCodes.SUCCESS
+            } else {
+                characteristic.value = next.second
+                server.notifyCharacteristicChanged(next.first, characteristic, false)
+            }
+            if (!accepted) {
+                synchronized(serverNotificationQueue) {
+                    serverNotificationInFlight = false
+                    serverNotificationQueue.addFirst(next)
+                }
+                handler.postDelayed({ drainServerNotifications() }, 300L)
+            }
+        } catch (_: Exception) {
+            synchronized(serverNotificationQueue) {
+                serverNotificationInFlight = false
+                serverNotificationQueue.addFirst(next)
+            }
+            handler.postDelayed({ drainServerNotifications() }, 500L)
+        }
     }
 
     private fun stopBle() {
@@ -464,6 +557,13 @@ class BleGameService : Service() {
         clients.clear()
         writeQueues.clear()
         writesInFlight.clear()
+        inFlightWrites.clear()
+        synchronized(serverNotificationQueue) {
+            serverNotificationQueue.clear()
+            serverNotificationInFlight = false
+        }
+        notificationSubscribers.clear()
+        pendingCommits.clear()
         peers.clear()
         firstSeen.clear()
         lastSeen.clear()
