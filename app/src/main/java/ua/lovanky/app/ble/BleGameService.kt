@@ -294,6 +294,7 @@ class BleGameService : Service() {
                 val owner = GameRepository.tagOwnerId(this)
                 if (owner.isBlank() || owner == fromId) {
                     GameRepository.setTagOwner(this, toId, fromId)
+                    GameRepository.recordReceivedTag(this)
                     postEvent("Тобі передали мітку", "${fromName} передав тобі мітку. Тепер ти ловець!")
                     updateNotification("Ти отримав мітку від ${fromName}")
                     sendServer(device, JSONObject().put("type", "COMMITTED").put("owner", toId))
