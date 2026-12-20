@@ -416,6 +416,18 @@ class BleGameService : Service() {
                         names.add(name)
                     }
                 }
+                // A roster notification arrives over this exact GATT connection.
+                // Cache its sender against the connection address so this phone can
+                // send OFFER/COMMIT back even when the reverse GATT connection is absent.
+                if (idsArray.length() > 0) {
+                    val remoteId = idsArray.optString(0)
+                    val remoteName = namesArray.optString(0)
+                    if (remoteId.isNotBlank() && remoteId != playerId && remoteName.isNotBlank()) {
+                        peers[address] = Peer(remoteId, remoteName)
+                        lastSeen[address] = System.currentTimeMillis()
+                        if (GameRepository.isTagHolder(this)) scheduleOffer(address)
+                    }
+                }
                 sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
                     .putExtra("count", names.size + 1)
                     .putStringArrayListExtra("names", names)
