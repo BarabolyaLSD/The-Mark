@@ -318,11 +318,10 @@ class BleGameService : Service() {
                 val offer = Offer(message.optString("fromId"), message.optString("fromName"),
                     message.optString("toId"), message.optString("toName"))
                 if (offer.toId != playerId || offer.fromId.isBlank()) return
-                // The connected peer is the authority for an OFFER: local STATE can be stale
-                // after a previous handoff, especially when several phones discover each other at once.
-                val knownPeer = peers[address]
-                if (knownPeer == null || knownPeer.id != offer.fromId) return
-                if (offer.toId != playerId || offer.fromId == playerId) return
+                // The session-specific BLE GATT connection is already established.
+                // Do not require HELLO to have populated the local peer cache: older TAGRUN
+                // versions can send a valid OFFER before that cache is ready.
+                if (offer.toId != playerId || offer.fromId.isBlank() || offer.fromId == playerId) return
                 if (GameRepository.tagOwnerId(this) != offer.fromId) {
                     GameRepository.syncTagOwner(this, offer.fromId)
                 }
@@ -338,10 +337,9 @@ class BleGameService : Service() {
                 val toId = message.optString("toId")
                 val fromName = message.optString("fromName")
                 if (toId != playerId || fromId.isBlank()) return
-                // Accept COMMIT from the peer that sent the matching OFFER, even if our
-                // cached owner was stale. Otherwise the chain stops after the first transfer.
-                val knownPeer = peers[address]
-                if (knownPeer == null || knownPeer.id != fromId || toId != playerId) return
+                // Accept COMMIT from the session-connected sender even when HELLO/peer
+                // discovery is delayed (backward compatibility with older app versions).
+                if (toId != playerId || fromId == playerId) return
                 val owner = GameRepository.tagOwnerId(this)
                 if (owner != toId) {
                     GameRepository.setTagOwner(this, toId, fromId)
