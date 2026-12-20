@@ -14,14 +14,16 @@ object GameRepository {
         require(nickname.isNotBlank()) { "Вкажи ім’я гравця" }
         val code = buildString { repeat(6) { append(ALPHABET[SecureRandom().nextInt(ALPHABET.length)]) } }
         prefs(context).edit().putString("session_code", code).putString("player_name", nickname.trim())
-            .putString("tag_owner", playerId(context)).putString("previous_tag_owner", "").apply()
+            .putString("tag_owner", playerId(context)).putString("previous_tag_owner", "")
+            .remove("last_transfer_at").remove("previous_transfer_session_code").apply()
         return code
     }
     fun joinGame(context: Context, code: String, nickname: String): String {
         val normalized = code.trim().uppercase(Locale.ROOT)
         require(normalized.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { "Код має містити 6 символів" }
         require(nickname.isNotBlank()) { "Вкажи ім’я гравця" }
-        prefs(context).edit().putString("session_code", normalized).putString("player_name", nickname.trim()).putString("tag_owner", "").putString("previous_tag_owner", "").apply()
+        prefs(context).edit().putString("session_code", normalized).putString("player_name", nickname.trim()).putString("tag_owner", "").putString("previous_tag_owner", "")
+            .remove("last_transfer_at").remove("previous_transfer_session_code").apply()
         return normalized
     }
     fun currentCode(context: Context) = prefs(context).getString("session_code", "") ?: ""
@@ -32,7 +34,10 @@ object GameRepository {
         val p = prefs(context)
         val previous = p.getString("previous_tag_owner", "") ?: ""
         val transferredAt = p.getLong("last_transfer_at", 0L)
-        return candidateId.isNotBlank() && candidateId == previous && System.currentTimeMillis() - transferredAt < 15_000L
+        val transferSession = p.getString("previous_transfer_session_code", "") ?: ""
+        val currentSession = p.getString("session_code", "") ?: ""
+        return candidateId.isNotBlank() && candidateId == previous && currentSession.isNotBlank() &&
+            transferSession == currentSession && System.currentTimeMillis() - transferredAt < 15_000L
     }
     fun syncTagOwner(context: Context, ownerId: String) {
         if (ownerId.isBlank()) return
@@ -40,7 +45,9 @@ object GameRepository {
         context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
     }
     fun setTagOwner(context: Context, ownerId: String, previousOwnerId: String = "") {
-        prefs(context).edit().putString("tag_owner", ownerId).putString("previous_tag_owner", previousOwnerId).putLong("last_transfer_at", System.currentTimeMillis()).apply()
+        prefs(context).edit().putString("tag_owner", ownerId).putString("previous_tag_owner", previousOwnerId)
+            .putString("previous_transfer_session_code", p.getString("session_code", "") ?: "")
+            .putLong("last_transfer_at", System.currentTimeMillis()).apply()
         context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
     }
     fun transferTag(context: Context, fromId: String, toId: String): Boolean {
@@ -48,11 +55,14 @@ object GameRepository {
         if (fromId.isBlank() || toId.isBlank() || fromId == toId) return false
         synchronized(this) {
             if ((p.getString("tag_owner", "") ?: "") != fromId) return false
-            p.edit().putString("tag_owner", toId).putString("previous_tag_owner", fromId).putLong("last_transfer_at", System.currentTimeMillis()).apply()
+            p.edit().putString("tag_owner", toId).putString("previous_tag_owner", fromId)
+                .putString("previous_transfer_session_code", p.getString("session_code", "") ?: "")
+                .putLong("last_transfer_at", System.currentTimeMillis()).apply()
         }
         context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
         return true
     }
-    fun clear(context: Context) { prefs(context).edit().remove("session_code").remove("tag_owner").remove("previous_tag_owner").apply() }
+    fun clear(context: Context) { prefs(context).edit().remove("session_code").remove("tag_owner")
+        .remove("previous_tag_owner").remove("last_transfer_at").remove("previous_transfer_session_code").apply() }
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
