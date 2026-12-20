@@ -395,8 +395,22 @@ class BleGameService : Service() {
                 pendingCommits.remove(address)
             }
             "PEERS" -> {
-                // A remote peer's peer list has no stable local BLE addresses or player IDs.
-                // Do not publish it as this phone's local list: it can overwrite selectable peers.
+                val namesArray = message.optJSONArray("names") ?: JSONArray()
+                val idsArray = message.optJSONArray("ids") ?: JSONArray()
+                val names = ArrayList<String>()
+                val ids = ArrayList<String>()
+                for (i in 0 until minOf(namesArray.length(), idsArray.length())) {
+                    val id = idsArray.optString(i)
+                    val name = namesArray.optString(i)
+                    if (id.isNotBlank() && id != playerId && name.isNotBlank()) {
+                        ids.add(id)
+                        names.add(name)
+                    }
+                }
+                sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
+                    .putExtra("count", names.size + 1)
+                    .putStringArrayListExtra("names", names)
+                    .putStringArrayListExtra("ids", ids))
             }
             "ACCEPT" -> {
                 val offer = pendingOffers[address] ?: return
@@ -427,8 +441,20 @@ class BleGameService : Service() {
         sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
             .putExtra("count", count).putStringArrayListExtra("names", ArrayList(names))
             .putStringArrayListExtra("ids", ArrayList(ids)))
-        val update = JSONObject().put("type", "PEERS").put("count", count).put("names", JSONArray(names)).toString()
-        clients.values.forEach { sendClient(it, update) }
+        // Send each participant the whole room roster, excluding that recipient.
+        // Include the creator so every joined phone sees the same session membership.
+        clients.forEach { (address, gatt) ->
+            val recipientId = peers[address]?.id.orEmpty()
+            val roster = ArrayList<Peer>()
+            roster.add(Peer(playerId, playerName))
+            activePeers.filter { it.value.id != recipientId }.forEach { roster.add(it.value) }
+            val update = JSONObject().put("type", "PEERS")
+                .put("count", roster.size + 1)
+                .put("ids", JSONArray(roster.map { it.id }))
+                .put("names", JSONArray(roster.map { it.name }))
+                .toString()
+            sendClient(gatt, update)
+        }
     }
 
     private fun broadcastState() {
