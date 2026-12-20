@@ -34,6 +34,11 @@ object GameRepository {
         val transferredAt = p.getLong("last_transfer_at", 0L)
         return candidateId.isNotBlank() && candidateId == previous && System.currentTimeMillis() - transferredAt < 15_000L
     }
+    fun syncTagOwner(context: Context, ownerId: String) {
+        if (ownerId.isBlank()) return
+        prefs(context).edit().putString("tag_owner", ownerId).apply()
+        context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
+    }
     fun setTagOwner(context: Context, ownerId: String, previousOwnerId: String = "") {
         prefs(context).edit().putString("tag_owner", ownerId).putString("previous_tag_owner", previousOwnerId).putLong("last_transfer_at", System.currentTimeMillis()).apply()
         context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
