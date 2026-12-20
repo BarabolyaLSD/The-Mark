@@ -1,6 +1,8 @@
 package ua.lovanky.app
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -26,7 +28,14 @@ import ua.lovanky.app.game.GameRepository
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    private var hasBlePermissions by mutableStateOf(false)
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        hasBlePermissions = result.values.all { it } && requiredPermissions().all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+    private val enableBluetooth = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNeededPermissions()
@@ -36,41 +45,51 @@ class MainActivity : ComponentActivity() {
                 var gameCode by remember { mutableStateOf(GameRepository.currentCode(this)) }
                 var activeCode by remember { mutableStateOf("") }
                 var showQr by remember { mutableStateOf(false) }
-                var status by remember { mutableStateOf("Офлайн-режим. Увімкни Bluetooth на телефонах.") }
+                var status by remember { mutableStateOf("Офлайн-режим. Дозволь Bluetooth і сповіщення.") }
                 Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("ЛОВАНКИ", style = MaterialTheme.typography.displaySmall)
                         Text("Грай поруч — без інтернету та серверів")
-                        OutlinedTextField(nickname, { nickname = it }, label = { Text("Твоє ім’я") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(nickname, { nickname = it }, label = { Text("Твоє ім’я") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
                         if (activeCode.isBlank()) {
-                            Button(enabled = nickname.isNotBlank(), onClick = {
+                            Button(enabled = nickname.isNotBlank() && hasBlePermissions, onClick = {
+                                if (!ensureBluetoothEnabled()) { status = "Увімкни Bluetooth, а потім натисни кнопку ще раз."; return@Button }
                                 activeCode = GameRepository.createGame(this@MainActivity, nickname)
                                 gameCode = activeCode
                                 startBle(activeCode, nickname, true)
-                                status = "Сесію створено. Поділися кодом або QR."
+                                status = "Сесію створено. Покажи QR або передай код гравцям."
                             }, modifier = Modifier.fillMaxWidth()) { Text("Створити гру") }
-                            OutlinedTextField(gameCode, { gameCode = it.uppercase(Locale.ROOT).filter(Char::isLetterOrDigit).take(6) }, label = { Text("Код гри") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(gameCode, { gameCode = it.uppercase(Locale.ROOT).filter(Char::isLetterOrDigit).take(6) },
+                                label = { Text("Код гри") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Button(enabled = nickname.isNotBlank() && gameCode.length == 6, onClick = {
+                                Button(enabled = nickname.isNotBlank() && gameCode.length == 6 && hasBlePermissions, onClick = {
+                                    if (!ensureBluetoothEnabled()) { status = "Увімкни Bluetooth, а потім натисни кнопку ще раз."; return@Button }
                                     activeCode = GameRepository.joinGame(this@MainActivity, gameCode, nickname)
                                     startBle(activeCode, nickname, false)
-                                    status = "Пошук організатора цієї сесії через Bluetooth."
+                                    status = "Шукаємо організатора цієї сесії через Bluetooth."
                                 }, modifier = Modifier.weight(1f)) { Text("Приєднатися") }
                                 OutlinedButton(onClick = {
                                     GmsBarcodeScanning.getClient(this@MainActivity).startScan()
                                         .addOnSuccessListener { barcode ->
                                             val parsed = barcode.rawValue.orEmpty().removePrefix("LOVANKY:").trim().uppercase(Locale.ROOT)
-                                            if (parsed.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) gameCode = parsed else status = "Некоректний QR-код."
+                                            if (parsed.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) {
+                                                gameCode = parsed
+                                                status = "QR зчитано. Введи ім’я та натисни «Приєднатися»."
+                                            } else status = "Некоректний QR-код ЛОВАНОК."
                                         }.addOnFailureListener { status = it.localizedMessage ?: "Помилка сканування QR" }
                                 }, modifier = Modifier.weight(1f)) { Text("Сканувати QR") }
                             }
+                            if (!hasBlePermissions) Text("Для пошуку потрібні дозволи Bluetooth. Дозволь їх у системному вікні.", style = MaterialTheme.typography.bodySmall)
                         } else {
                             Text("Код локальної гри", style = MaterialTheme.typography.titleMedium)
                             Text(activeCode, style = MaterialTheme.typography.headlineLarge)
                             OutlinedButton(onClick = { showQr = !showQr }) { Text(if (showQr) "Сховати QR" else "Показати QR") }
-                            if (showQr) Image(makeQr("LOVANKY:$activeCode").asImageBitmap(), contentDescription = "QR-код гри", modifier = Modifier.size(220.dp))
+                            if (showQr) Image(makeQr("LOVANKY:$activeCode").asImageBitmap(),
+                                contentDescription = "QR-код гри", modifier = Modifier.size(220.dp))
                             Text("Гравець: $nickname")
-                            Text("BLE-служба працює у фоні.")
+                            Text("Bluetooth-пошук працює у фоні. Статус також видно в системному сповіщенні.")
                             OutlinedButton(onClick = {
                                 stopService(Intent(this@MainActivity, BleGameService::class.java))
                                 GameRepository.clear(this@MainActivity)
@@ -78,30 +97,52 @@ class MainActivity : ComponentActivity() {
                             }, modifier = Modifier.fillMaxWidth()) { Text("Завершити / вийти") }
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium)
-                        Text("QR містить лише ключ сесії. Для виявлення телефони мають бути поруч і мати Bluetooth.", style = MaterialTheme.typography.bodySmall)
+                        Text("QR містить лише ключ сесії. Для виявлення телефони мають бути поруч, з увімкненим Bluetooth.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
     }
-    private fun startBle(code: String, name: String, host: Boolean) {
-        val i = Intent(this, BleGameService::class.java).apply {
-            putExtra(BleGameService.EXTRA_CODE, code); putExtra(BleGameService.EXTRA_NAME, name); putExtra(BleGameService.EXTRA_HOST, host)
-        }
-        ContextCompat.startForegroundService(this, i)
+
+    private fun ensureBluetoothEnabled(): Boolean {
+        val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        if (adapter?.isEnabled == true) return true
+        enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        return false
     }
+
+    private fun startBle(code: String, name: String, host: Boolean) {
+        val intent = Intent(this, BleGameService::class.java).apply {
+            putExtra(BleGameService.EXTRA_CODE, code)
+            putExtra(BleGameService.EXTRA_NAME, name)
+            putExtra(BleGameService.EXTRA_HOST, host)
+        }
+        ContextCompat.startForegroundService(this, intent)
+    }
+
     private fun makeQr(value: String): Bitmap {
         val matrix = MultiFormatWriter().encode(value, BarcodeFormat.QR_CODE, 600, 600)
         val bitmap = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888)
-        for (x in 0 until 600) for (y in 0 until 600) bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        for (x in 0 until 600) for (y in 0 until 600)
+            bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
         return bitmap
     }
+
+    private fun requiredPermissions(): List<String> {
+        val result = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 31) {
+            result += Manifest.permission.BLUETOOTH_SCAN
+            result += Manifest.permission.BLUETOOTH_ADVERTISE
+            result += Manifest.permission.BLUETOOTH_CONNECT
+        } else result += Manifest.permission.ACCESS_FINE_LOCATION
+        if (Build.VERSION.SDK_INT >= 33) result += Manifest.permission.POST_NOTIFICATIONS
+        return result
+    }
+
     private fun requestNeededPermissions() {
-        val p = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= 31) { p += Manifest.permission.BLUETOOTH_SCAN; p += Manifest.permission.BLUETOOTH_ADVERTISE; p += Manifest.permission.BLUETOOTH_CONNECT }
-        else p += Manifest.permission.ACCESS_FINE_LOCATION
-        if (Build.VERSION.SDK_INT >= 33) p += Manifest.permission.POST_NOTIFICATIONS
-        val missing = p.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        val required = requiredPermissions()
+        val missing = required.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        hasBlePermissions = missing.isEmpty()
         if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
     }
 }
