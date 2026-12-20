@@ -55,6 +55,7 @@ class BleGameService : Service() {
     private val pendingOffers = ConcurrentHashMap<String, Offer>()
     private val pendingCommits = ConcurrentHashMap<String, Offer>()
     private val offerScheduled = ConcurrentHashMap.newKeySet<String>()
+    private val visibilityExpiryScheduled = ConcurrentHashMap.newKeySet<String>()
 
     private data class Peer(val id: String, val name: String)
     private data class Offer(val fromId: String, val fromName: String, val toId: String, val toName: String)
@@ -166,6 +167,7 @@ class BleGameService : Service() {
                 val now = System.currentTimeMillis()
                 firstSeen.putIfAbsent(address, now)
                 lastSeen[address] = now
+                scheduleVisibilityExpiry(address)
                 if (!clients.containsKey(address)) {
                     try {
                         val gatt = if (Build.VERSION.SDK_INT >= 23)
@@ -280,6 +282,29 @@ class BleGameService : Service() {
         }
     }
 
+    private fun isDirectlyVisible(address: String, expectedId: String): Boolean {
+        val peer = peers[address] ?: return false
+        val last = lastSeen[address] ?: return false
+        return peer.id == expectedId && clients.containsKey(address) &&
+            System.currentTimeMillis() - last <= 7000L
+    }
+
+    private fun scheduleVisibilityExpiry(address: String) {
+        if (!visibilityExpiryScheduled.add(address)) return
+        handler.postDelayed({
+            visibilityExpiryScheduled.remove(address)
+            val last = lastSeen[address] ?: 0L
+            if (System.currentTimeMillis() - last > 7000L) {
+                val removed = peers.remove(address)
+                pendingOffers.remove(address)
+                offerScheduled.remove(address)
+                if (removed != null) publishPeers()
+            } else {
+                scheduleVisibilityExpiry(address)
+            }
+        }, 7100L)
+    }
+
     private fun requestTransferTo(targetId: String) {
         if (!GameRepository.isTagHolder(this)) {
             updateNotification(localized("Лише ловець може передати мітку", "Only the tag holder can pass the tag", "Tylko osoba z znacznikiem może go przekazać"))
@@ -294,7 +319,7 @@ class BleGameService : Service() {
             return
         }
         val address = entry.key
-        if (System.currentTimeMillis() - (lastSeen[address] ?: 0L) > 7000L) {
+        if (!isDirectlyVisible(address, targetId)) {
             updateNotification(localized("Гравця більше не видно через Bluetooth", "Player is no longer visible over Bluetooth", "Gracz nie jest już widoczny przez Bluetooth"))
             publishPeers()
             return
@@ -317,7 +342,7 @@ class BleGameService : Service() {
             offerScheduled.remove(address)
             val last = lastSeen[address] ?: return@postDelayed
             val peer = peers[address] ?: return@postDelayed
-            if (System.currentTimeMillis() - last > 7000) return@postDelayed
+            if (!isDirectlyVisible(address, peer.id)) return@postDelayed
             if (!GameRepository.isTagHolder(this)) return@postDelayed
             if (peer.id == playerId || peer.id == GameRepository.tagOwnerId(this) || GameRepository.isRecentPreviousHolder(this, peer.id)) return@postDelayed
             val gatt = clients[address] ?: return@postDelayed
@@ -428,6 +453,7 @@ class BleGameService : Service() {
                     clients.containsKey(address)
                 if (directlyVisible) {
                     peers[address] = Peer(remoteId, remoteName)
+                    scheduleVisibilityExpiry(address)
                     if (GameRepository.isTagHolder(this)) scheduleOffer(address)
                 } else {
                     peers.remove(address)
@@ -442,6 +468,11 @@ class BleGameService : Service() {
             "ACCEPT" -> {
                 val offer = pendingOffers[address] ?: return
                 if (message.optString("fromId") != offer.fromId || message.optString("toId") != offer.toId) return
+                if (!isDirectlyVisible(address, offer.toId)) {
+                    pendingOffers.remove(address)
+                    updateNotification(localized("Передачу скасовано: гравця більше не видно через Bluetooth", "Transfer cancelled: player is no longer visible over Bluetooth", "Przekazanie anulowane: gracz nie jest już widoczny przez Bluetooth"))
+                    return
+                }
                 if (!GameRepository.transferTag(this, offer.fromId, offer.toId)) {
                     pendingOffers.remove(address)
                     updateNotification(localized("Передачу не підтверджено: змінився власник мітки", "Transfer rejected: tag owner changed", "Przekazanie odrzucone: zmienił się posiadacz znacznika"))
@@ -495,6 +526,10 @@ class BleGameService : Service() {
     private fun sendOfferWithRetry(gatt: BluetoothGatt, offer: Offer, attempt: Int) {
         val address = gatt.device.address
         if (pendingOffers[address] != offer) return
+        if (!isDirectlyVisible(address, offer.toId)) {
+            pendingOffers.remove(address)
+            return
+        }
         sendClient(gatt, JSONObject().put("type", "OFFER").put("fromId", offer.fromId)
             .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
         if (attempt < 4) handler.postDelayed({
@@ -624,6 +659,7 @@ class BleGameService : Service() {
         lastSeen.clear()
         pendingOffers.clear()
         offerScheduled.clear()
+        visibilityExpiryScheduled.clear()
     }
 
     private fun bleChannelId() = "tagrun_ble_${GameRepository.language(this)}"
