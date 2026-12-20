@@ -281,6 +281,8 @@ class BleGameService : Service() {
                 if (owner.isBlank() || owner == fromId) {
                     GameRepository.setTagOwner(this, toId, fromId)
                     postEvent("Тобі передали мітку", "${fromName} передав тобі мітку. Тепер ти ловець!")
+                    updateNotification("Ти отримав мітку від ${fromName}")
+                    sendServer(device, JSONObject().put("type", "COMMITTED").put("owner", toId))
                     broadcastState()
                 }
             }
@@ -298,6 +300,10 @@ class BleGameService : Service() {
                 }
                 scheduleOffer(address)
             }
+            "COMMITTED" -> {
+                val owner = message.optString("owner")
+                if (owner.isNotBlank()) GameRepository.syncTagOwner(this, owner)
+            }
             "ACCEPT" -> {
                 val offer = pendingOffers.remove(address) ?: return
                 if (message.optString("fromId") != offer.fromId || message.optString("toId") != offer.toId) return
@@ -306,7 +312,6 @@ class BleGameService : Service() {
                     sendClient(gatt, JSONObject().put("type", "COMMIT").put("fromId", offer.fromId)
                         .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
                     updateNotification("Мітку передано гравцю ${offer.toName}")
-                    broadcastState()
                 }
             }
         }
