@@ -416,22 +416,28 @@ class BleGameService : Service() {
                         names.add(name)
                     }
                 }
-                // A roster notification arrives over this exact GATT connection.
-                // Cache its sender against the connection address so this phone can
-                // send OFFER/COMMIT back even when the reverse GATT connection is absent.
-                if (idsArray.length() > 0) {
-                    val remoteId = idsArray.optString(0)
-                    val remoteName = namesArray.optString(0)
-                    if (remoteId.isNotBlank() && remoteId != playerId && remoteName.isNotBlank()) {
-                        peers[address] = Peer(remoteId, remoteName)
-                        lastSeen[address] = System.currentTimeMillis()
-                        if (GameRepository.isTagHolder(this)) scheduleOffer(address)
-                    }
+                // A PEERS roster can contain remote players that this phone cannot
+                // reach directly. Only the sender on this GATT connection is eligible.
+                // lastSeen is updated exclusively by onScanResult, never by roster traffic.
+                val remoteId = idsArray.optString(0)
+                val remoteName = namesArray.optString(0)
+                val seenAt = lastSeen[address] ?: 0L
+                val directlyVisible = remoteId.isNotBlank() && remoteId != playerId &&
+                    remoteName.isNotBlank() &&
+                    System.currentTimeMillis() - seenAt <= 7000L &&
+                    clients.containsKey(address)
+                if (directlyVisible) {
+                    peers[address] = Peer(remoteId, remoteName)
+                    if (GameRepository.isTagHolder(this)) scheduleOffer(address)
+                } else {
+                    peers.remove(address)
                 }
+                val visibleIds = if (directlyVisible) arrayListOf(remoteId) else arrayListOf()
+                val visibleNames = if (directlyVisible) arrayListOf(remoteName) else arrayListOf()
                 sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
-                    .putExtra("count", names.size + 1)
-                    .putStringArrayListExtra("names", names)
-                    .putStringArrayListExtra("ids", ids))
+                    .putExtra("count", visibleIds.size + 1)
+                    .putStringArrayListExtra("names", visibleNames)
+                    .putStringArrayListExtra("ids", visibleIds))
             }
             "ACCEPT" -> {
                 val offer = pendingOffers[address] ?: return
