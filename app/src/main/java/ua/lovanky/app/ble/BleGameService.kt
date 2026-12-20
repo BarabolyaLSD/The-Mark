@@ -443,17 +443,19 @@ class BleGameService : Service() {
             .putStringArrayListExtra("ids", ArrayList(ids)))
         // Send each participant the whole room roster, excluding that recipient.
         // Include the creator so every joined phone sees the same session membership.
-        clients.forEach { (address, gatt) ->
-            val recipientId = peers[address]?.id.orEmpty()
+        peers.forEach { (address, peer) ->
+            if (!notificationSubscribers.contains(address)) return@forEach
             val roster = ArrayList<Peer>()
             roster.add(Peer(playerId, playerName))
-            activePeers.filter { it.value.id != recipientId }.forEach { roster.add(it.value) }
+            activePeers.filter { it.value.id != peer.id }.forEach { roster.add(it.value) }
             val update = JSONObject().put("type", "PEERS")
                 .put("count", roster.size + 1)
                 .put("ids", JSONArray(roster.map { it.id }))
                 .put("names", JSONArray(roster.map { it.name }))
-                .toString()
-            sendClient(gatt, update)
+            try {
+                val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+                adapter?.getRemoteDevice(address)?.let { sendServer(it, update) }
+            } catch (_: Exception) { }
         }
     }
 
