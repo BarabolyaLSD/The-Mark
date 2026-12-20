@@ -370,14 +370,8 @@ class BleGameService : Service() {
                 if (owner.isNotBlank()) GameRepository.syncTagOwner(this, owner)
             }
             "PEERS" -> {
-                val namesArray = message.optJSONArray("names")
-                val names = ArrayList<String>()
-                if (namesArray != null) for (i in 0 until namesArray.length()) {
-                    val name = namesArray.optString(i)
-                    if (name.isNotBlank()) names.add(name)
-                }
-                sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
-                    .putExtra("count", message.optInt("count", 1)).putStringArrayListExtra("names", names))
+                // A remote peer's peer list has no stable local BLE addresses or player IDs.
+                // Do not publish it as this phone's local list: it can overwrite selectable peers.
             }
             "ACCEPT" -> {
                 val offer = pendingOffers.remove(address) ?: return
