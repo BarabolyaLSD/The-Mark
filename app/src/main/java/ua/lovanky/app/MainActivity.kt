@@ -81,6 +81,9 @@ private fun tr(key: String, language: String): String {
         "Ти" to listOf("You", "Ty"),
         "ЦЕ ТИ" to listOf("YOU", "TY"),
         "ПОРУЧ" to listOf("NEARBY", "W POBLIŻU"),
+        "ОБЕРИ, КОМУ ПЕРЕДАТИ МІТКУ" to listOf("CHOOSE WHO GETS THE TAG", "WYBIERZ, KOMU PRZEKAZAĆ ZNACZNIK"),
+        "Передати мітку" to listOf("Pass the tag", "Przekaż znacznik"),
+        "ЗАХИСТ" to listOf("COOLDOWN", "BLOKADA"),
         "Очікуємо на інших гравців. Переконайся, що в них відкрита ця сама сесія." to listOf("Waiting for other players. Make sure they have the same session open.", "Oczekiwanie na innych graczy. Upewnij się, że mają otwartą tę samą sesję."),
         "НАЗАД ДО СЕСІЇ" to listOf("BACK TO SESSION", "WRÓĆ DO SESJI"),
         "ТВІЙ ПЕРСОНАЖ" to listOf("YOUR CHARACTER", "TWOJA POSTAĆ"),
@@ -116,12 +119,15 @@ class MainActivity : ComponentActivity() {
     private var tagHolder by mutableStateOf(false)
     private var playerCount by mutableIntStateOf(1)
     private var peerNames by mutableStateOf(emptyList<String>())
+    private var peerOptions by mutableStateOf(emptyList<Pair<String, String>>())
     private var receivedTags by mutableIntStateOf(0)
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == "ua.lovanky.app.PEERS_CHANGED") {
                 playerCount = intent.getIntExtra("count", 1).coerceAtLeast(1)
                 peerNames = intent.getStringArrayListExtra("names")?.toList() ?: emptyList()
+                val ids = intent.getStringArrayListExtra("ids")?.toList() ?: emptyList()
+                peerOptions = ids.zip(peerNames)
             } else { tagHolder = GameRepository.isTagHolder(this@MainActivity); receivedTags = GameRepository.receivedTagCount(this@MainActivity) }
         }
     }
@@ -278,6 +284,22 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Player(avatar, if (nickname.isBlank()) tr("Ти", language) else nickname, tr("ЦЕ ТИ", language))
                                     peerNames.forEach { Player("🎮", it, tr("ПОРУЧ", language)) }
+                                    if (tagHolder) {
+                                        Text(tr("ОБЕРИ, КОМУ ПЕРЕДАТИ МІТКУ", language), color = amber, fontWeight = FontWeight.Bold)
+                                        peerOptions.forEach { (peerId, peerName) ->
+                                            val blocked = GameRepository.isRecentPreviousHolder(this@MainActivity, peerId)
+                                            OutlinedButton(enabled = !blocked, onClick = {
+                                                val transfer = Intent(this@MainActivity, BleGameService::class.java).apply {
+                                                    action = BleGameService.ACTION_SELECT_TARGET
+                                                    putExtra(BleGameService.EXTRA_TARGET_ID, peerId)
+                                                }
+                                                startService(transfer)
+                                                status = tr("Передачу запущено. Очікуємо підтвердження.", language)
+                                            }, modifier = Modifier.fillMaxWidth()) {
+                                                Text(if (blocked) "$peerName • ${tr("ЗАХИСТ", language)}" else "${tr("Передати мітку", language)}: $peerName")
+                                            }
+                                        }
+                                    }
                                     if (peerNames.isEmpty()) Text(tr("Очікуємо на інших гравців. Переконайся, що в них відкрита ця сама сесія.", language), color = Color.LightGray)
                                     OutlinedButton(onClick = { screen = GameScreen.SESSION }, modifier = Modifier.fillMaxWidth()) { Text(tr("НАЗАД ДО СЕСІЇ", language)) }
                                 }
