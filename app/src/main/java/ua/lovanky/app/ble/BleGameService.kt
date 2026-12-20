@@ -253,7 +253,7 @@ class BleGameService : Service() {
             offerScheduled.remove(address)
             val last = lastSeen[address] ?: return@postDelayed
             val peer = peers[address] ?: return@postDelayed
-            if (System.currentTimeMillis() - last > 1800) return@postDelayed
+            if (System.currentTimeMillis() - last > 7000) return@postDelayed
             if (!GameRepository.isTagHolder(this)) return@postDelayed
             if (peer.id == playerId || peer.id == GameRepository.tagOwnerId(this) || GameRepository.isRecentPreviousHolder(this, peer.id)) return@postDelayed
             val gatt = clients[address] ?: return@postDelayed
