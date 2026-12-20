@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -43,9 +44,10 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 var nickname by remember { mutableStateOf(GameRepository.currentName(this)) }
                 var gameCode by remember { mutableStateOf(GameRepository.currentCode(this)) }
-                var activeCode by remember { mutableStateOf("") }
+                var activeCode by remember { mutableStateOf(GameRepository.currentCode(this@MainActivity)) }
+                var isTagHolder by remember { mutableStateOf(GameRepository.isTagHolder(this@MainActivity)) }
                 var showQr by remember { mutableStateOf(false) }
-                var status by remember { mutableStateOf("Офлайн-режим. Дозволь Bluetooth і сповіщення.") }
+                var status by remember { mutableStateOf(if (GameRepository.currentCode(this@MainActivity).isNotBlank()) "Сесію відновлено на цьому телефоні." else "Офлайн-режим. Дозволь Bluetooth і сповіщення.") }
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -58,6 +60,7 @@ class MainActivity : ComponentActivity() {
                                 if (!ensureBluetoothEnabled()) { status = "Увімкни Bluetooth, а потім натисни кнопку ще раз."; return@Button }
                                 activeCode = GameRepository.createGame(this@MainActivity, nickname)
                                 gameCode = activeCode
+                                isTagHolder = true
                                 startBle(activeCode, nickname, true)
                                 status = "Сесію створено. Покажи QR або передай код гравцям."
                             }, modifier = Modifier.fillMaxWidth()) { Text("Створити гру") }
@@ -67,6 +70,7 @@ class MainActivity : ComponentActivity() {
                                 Button(enabled = nickname.isNotBlank() && gameCode.length == 6 && hasBlePermissions, onClick = {
                                     if (!ensureBluetoothEnabled()) { status = "Увімкни Bluetooth, а потім натисни кнопку ще раз."; return@Button }
                                     activeCode = GameRepository.joinGame(this@MainActivity, gameCode, nickname)
+                                    isTagHolder = false
                                     startBle(activeCode, nickname, false)
                                     status = "Шукаємо організатора цієї сесії через Bluetooth."
                                 }, modifier = Modifier.weight(1f)) { Text("Приєднатися") }
@@ -89,11 +93,28 @@ class MainActivity : ComponentActivity() {
                             if (showQr) Image(makeQr("LOVANKY:$activeCode").asImageBitmap(),
                                 contentDescription = "QR-код гри", modifier = Modifier.size(220.dp))
                             Text("Гравець: $nickname")
-                            Text("Bluetooth-пошук працює у фоні. Статус також видно в системному сповіщенні.")
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = if (isTagHolder) Color(0xFFFFDADA) else Color(0xFFDDF5E1))
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        if (isTagHolder) "МІТКА: ТИ ЛОВЕЦЬ" else "МІТКА: ТИ НЕ ЛОВЕЦЬ",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = if (isTagHolder) Color(0xFFB71C1C) else Color(0xFF1B5E20)
+                                    )
+                                    Text(
+                                        if (isTagHolder) "Твій статус — ловець. Тримайся готовим передати мітку."
+                                        else "Твій статус — звичайний гравець. Мітки в тебе немає.",
+                                        color = if (isTagHolder) Color(0xFF7F0000) else Color(0xFF174A1E)
+                                    )
+                                }
+                            }
+                            Text("Bluetooth-пошук працює у фоні. Зараз відображається початковий локальний статус мітки.")
                             OutlinedButton(onClick = {
                                 stopService(Intent(this@MainActivity, BleGameService::class.java))
                                 GameRepository.clear(this@MainActivity)
-                                activeCode = ""; gameCode = ""; showQr = false; status = "Ти вийшов із сесії."
+                                activeCode = ""; gameCode = ""; showQr = false; isTagHolder = false; status = "Ти вийшов із сесії."
                             }, modifier = Modifier.fillMaxWidth()) { Text("Завершити / вийти") }
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium)
