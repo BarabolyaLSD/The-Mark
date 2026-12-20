@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
+import org.json.JSONArray
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.ArrayDeque
@@ -93,7 +94,7 @@ class BleGameService : Service() {
 
     private val serverCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_DISCONNECTED) peers.remove(device.address)
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) { peers.remove(device.address); publishPeers() }
         }
 
         override fun onDescriptorWriteRequest(device: BluetoothDevice, requestId: Int, descriptor: BluetoothGattDescriptor,
@@ -317,6 +318,16 @@ class BleGameService : Service() {
                 val owner = message.optString("owner")
                 if (owner.isNotBlank()) GameRepository.syncTagOwner(this, owner)
             }
+            "PEERS" -> {
+                val namesArray = message.optJSONArray("names")
+                val names = ArrayList<String>()
+                if (namesArray != null) for (i in 0 until namesArray.length()) {
+                    val name = namesArray.optString(i)
+                    if (name.isNotBlank()) names.add(name)
+                }
+                sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
+                    .putExtra("count", message.optInt("count", 1)).putStringArrayListExtra("names", names))
+            }
             "ACCEPT" -> {
                 val offer = pendingOffers.remove(address) ?: return
                 if (message.optString("fromId") != offer.fromId || message.optString("toId") != offer.toId) return
@@ -333,9 +344,11 @@ class BleGameService : Service() {
 
     private fun publishPeers() {
         val names = peers.values.map { it.name }.filter { it.isNotBlank() }.distinct()
+        val count = names.size + 1
         sendBroadcast(Intent("ua.lovanky.app.PEERS_CHANGED").setPackage(packageName)
-            .putExtra("count", names.size + 1)
-            .putStringArrayListExtra("names", ArrayList(names)))
+            .putExtra("count", count).putStringArrayListExtra("names", ArrayList(names)))
+        val update = JSONObject().put("type", "PEERS").put("count", count).put("names", JSONArray(names)).toString()
+        clients.values.forEach { sendClient(it, update) }
     }
 
     private fun broadcastState() {
