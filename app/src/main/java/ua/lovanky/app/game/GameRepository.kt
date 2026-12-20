@@ -8,10 +8,12 @@ import android.content.Intent
 object GameRepository {
     private const val PREFS = "lovanky_local"
     private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    private fun localized(context: Context, uk: String, en: String, pl: String): String =
+        when (language(context)) { "en" -> en; "pl" -> pl; else -> uk }
     fun playerId(context: Context): String = prefs(context).getString("player_id", null)
         ?: java.util.UUID.randomUUID().toString().also { prefs(context).edit().putString("player_id", it).apply() }
     fun createGame(context: Context, nickname: String): String {
-        require(nickname.isNotBlank()) { "Вкажи ім’я гравця" }
+        require(nickname.isNotBlank()) { localized(context, "Вкажи ім’я гравця", "Enter a player name", "Wpisz nazwę gracza") }
         val code = buildString { repeat(6) { append(ALPHABET[SecureRandom().nextInt(ALPHABET.length)]) } }
         prefs(context).edit().putString("session_code", code).putString("player_name", nickname.trim())
             .putString("tag_owner", playerId(context)).putString("previous_tag_owner", "").putInt("received_tag_count", 0)
@@ -20,7 +22,7 @@ object GameRepository {
     }
     fun joinGame(context: Context, code: String, nickname: String): String {
         val normalized = code.trim().uppercase(Locale.ROOT)
-        require(normalized.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { "Код має містити 6 символів" }
+        require(normalized.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { localized(context, "Код має містити 6 символів", "The code must contain 6 characters", "Kod musi mieć 6 znaków") }
         require(nickname.isNotBlank()) { "Вкажи ім’я гравця" }
         prefs(context).edit().putString("session_code", normalized).putString("player_name", nickname.trim()).putString("tag_owner", "").putString("previous_tag_owner", "").putInt("received_tag_count", 0)
             .remove("last_transfer_at").remove("previous_transfer_session_code").apply()
