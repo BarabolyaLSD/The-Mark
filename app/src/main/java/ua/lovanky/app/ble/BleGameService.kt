@@ -186,6 +186,12 @@ class BleGameService : Service() {
         }
     }
 
+    private fun localized(uk: String, en: String, pl: String): String = when (GameRepository.language(this)) {
+        "en" -> en
+        "pl" -> pl
+        else -> uk
+    }
+
     private val clientCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
@@ -295,8 +301,8 @@ class BleGameService : Service() {
                 if (owner.isBlank() || owner == fromId) {
                     GameRepository.setTagOwner(this, toId, fromId)
                     GameRepository.recordReceivedTag(this)
-                    postEvent("Тобі передали мітку", "${fromName} передав тобі мітку. Тепер ти ловець!")
-                    updateNotification("Ти отримав мітку від ${fromName}")
+                    postEvent(localized("Тобі передали мітку", "You received the tag", "Otrzymujesz znacznik"), localized("${fromName} передав тобі мітку. Тепер ти ловець!", "${fromName} passed you the tag. You are IT!", "${fromName} przekazał Ci znacznik. Teraz gonisz!"))
+                    updateNotification(localized("Ти отримав мітку від ${fromName}", "You received the tag from ${fromName}", "Otrzymałeś znacznik od ${fromName}"))
                     sendServer(device, JSONObject().put("type", "COMMITTED").put("owner", toId))
                     broadcastState()
                 }
@@ -333,10 +339,10 @@ class BleGameService : Service() {
                 val offer = pendingOffers.remove(address) ?: return
                 if (message.optString("fromId") != offer.fromId || message.optString("toId") != offer.toId) return
                 if (GameRepository.transferTag(this, offer.fromId, offer.toId)) {
-                    postEvent("Мітку передано", "Ти передав мітку гравцю ${offer.toName}.")
+                    postEvent(localized("Мітку передано", "Tag passed", "Znacznik przekazany"), localized("Ти передав мітку гравцю ${offer.toName}.", "You passed the tag to ${offer.toName}.", "Przekazałeś znacznik graczowi ${offer.toName}."))
                     sendClient(gatt, JSONObject().put("type", "COMMIT").put("fromId", offer.fromId)
                         .put("fromName", offer.fromName).put("toId", offer.toId).put("toName", offer.toName).toString())
-                    updateNotification("Мітку передано гравцю ${offer.toName}")
+                    updateNotification(localized("Мітку передано гравцю ${offer.toName}", "Tag passed to ${offer.toName}", "Znacznik przekazany graczowi ${offer.toName}"))
                 }
             }
         }
@@ -425,8 +431,8 @@ class BleGameService : Service() {
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel("lovanky_ble", "The Mark — Bluetooth", NotificationManager.IMPORTANCE_LOW))
-        val eventsChannel = NotificationChannel("lovanky_events_v2", "The Mark — Передача мітки", NotificationManager.IMPORTANCE_HIGH).apply {
+        manager.createNotificationChannel(NotificationChannel("lovanky_ble", "TAGRUN — Bluetooth", NotificationManager.IMPORTANCE_LOW))
+        val eventsChannel = NotificationChannel("lovanky_events_v2", "TAGRUN — Tag transfer", NotificationManager.IMPORTANCE_HIGH).apply {
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 250L, 120L, 350L)
             setSound(android.provider.Settings.System.DEFAULT_NOTIFICATION_URI, android.media.AudioAttributes.Builder()
@@ -436,7 +442,7 @@ class BleGameService : Service() {
     }
 
     private fun notification(message: String) = NotificationCompat.Builder(this, "lovanky_ble")
-        .setContentTitle("The Mark").setContentText(message)
+        .setContentTitle("TAGRUN").setContentText(message)
         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
 
     private fun updateNotification(message: String) {
