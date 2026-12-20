@@ -3,6 +3,7 @@ package ua.lovanky.app.game
 import android.content.Context
 import java.security.SecureRandom
 import java.util.Locale
+import android.content.Intent
 
 object GameRepository {
     private const val PREFS = "lovanky_local"
@@ -27,6 +28,20 @@ object GameRepository {
     fun currentName(context: Context) = prefs(context).getString("player_name", "") ?: ""
     fun isTagHolder(context: Context): Boolean = prefs(context).getString("tag_owner", "") == playerId(context)
     fun tagOwnerId(context: Context): String = prefs(context).getString("tag_owner", "") ?: ""
+    fun setTagOwner(context: Context, ownerId: String, previousOwnerId: String = "") {
+        prefs(context).edit().putString("tag_owner", ownerId).putString("previous_tag_owner", previousOwnerId).apply()
+        context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
+    }
+    fun transferTag(context: Context, fromId: String, toId: String): Boolean {
+        val p = prefs(context)
+        if (fromId.isBlank() || toId.isBlank() || fromId == toId) return false
+        synchronized(this) {
+            if ((p.getString("tag_owner", "") ?: "") != fromId) return false
+            p.edit().putString("tag_owner", toId).putString("previous_tag_owner", fromId).apply()
+        }
+        context.sendBroadcast(Intent("ua.lovanky.app.TAG_STATE_CHANGED").setPackage(context.packageName))
+        return true
+    }
     fun clear(context: Context) { prefs(context).edit().remove("session_code").remove("tag_owner").remove("previous_tag_owner").apply() }
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
