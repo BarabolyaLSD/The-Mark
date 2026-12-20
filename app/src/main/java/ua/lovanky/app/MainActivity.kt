@@ -231,9 +231,14 @@ class MainActivity : ComponentActivity() {
                                         OutlinedButton(onClick = {
                                             GmsBarcodeScanning.getClient(this@MainActivity).startScan()
                                                 .addOnSuccessListener { barcode ->
-                                                    val parsed = barcode.rawValue.orEmpty().removePrefix("TAGRUN:").trim().uppercase(Locale.ROOT)
-                                                    if (parsed.matches(Regex("[A-HJ-NP-Z2-9]{6}"))) { gameCode = parsed; status = tr("QR зчитано. Натисни «Приєднатися».", language) }
-                                                    else status = tr("Некоректний QR-код ЛОВАНОК.", language)
+                                                    val raw = barcode.rawValue.orEmpty().trim().uppercase(Locale.ROOT)
+                                                    val codePattern = Regex("[A-HJ-NP-Z2-9]{6}")
+                                                    // QR може містити назву TAGRUN, URL або пробіли — беремо останній код.
+                                                    val parsed = codePattern.findAll(raw).lastOrNull()?.value.orEmpty()
+                                                    if (parsed.isNotBlank()) {
+                                                        gameCode = parsed
+                                                        status = tr("QR зчитано. Натисни «Приєднатися».", language)
+                                                    } else status = tr("Некоректний QR-код ЛОВАНОК.", language)
                                                 }.addOnFailureListener { status = tr("Помилка сканування QR", language) }
                                         }, modifier = Modifier.weight(1f).height(50.dp)) { Text(tr("СКАНУВАТИ QR", language)) }
                                     }
